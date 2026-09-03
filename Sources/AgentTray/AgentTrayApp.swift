@@ -17,12 +17,13 @@ struct AgentTrayApp: App {
         MenuBarExtra {
             AgentPanelView(store: store)
         } label: {
-            Image(nsImage: TrayIcon.image)
-                .renderingMode(.template)
+            Image(nsImage: store.hasServiceOutage ? TrayIcon.warningImage : TrayIcon.image)
+                .renderingMode(store.hasServiceOutage ? .original : .template)
                 .resizable()
                 .scaledToFit()
                 .frame(width: 20, height: 20)
                 .accessibilityLabel("Agent Tray")
+                .accessibilityValue(store.hasServiceOutage ? "Service outage" : "Services operational")
         }
         .menuBarExtraStyle(.window)
 
@@ -41,5 +42,18 @@ enum TrayIcon {
         image.isTemplate = true
         image.accessibilityDescription = "Agent Tray"
         return image
+    }()
+
+    static let warningImage: NSImage = {
+        let size = NSSize(width: 20, height: 20)
+        let result = NSImage(size: size)
+        result.lockFocus()
+        image.draw(in: NSRect(origin: .zero, size: size))
+        NSColor.systemYellow.setFill()
+        NSRect(origin: .zero, size: size).fill(using: .sourceAtop)
+        result.unlockFocus()
+        result.isTemplate = false
+        result.accessibilityDescription = "Agent Tray, service outage"
+        return result
     }()
 }

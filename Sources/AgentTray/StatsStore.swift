@@ -9,6 +9,7 @@ final class StatsStore: ObservableObject {
     @Published var selectedProfileID: String?
     @Published private(set) var isRefreshing = false
     @Published private(set) var lastRefresh: Date?
+    @Published private(set) var serviceStatuses: [LLMServiceStatus] = []
 
     let settings: AppSettings
     private let catalog: ProfileCatalog
@@ -59,6 +60,7 @@ final class StatsStore: ObservableObject {
         reloadProfiles()
         isRefreshing = true
         let requestedProfiles = profiles
+        async let freshServiceStatuses = LLMServiceStatusProvider().fetchStatuses()
 
         let fresh = await withTaskGroup(of: AgentSnapshot.self, returning: [String: AgentSnapshot].self) { group in
             for profile in requestedProfiles {
@@ -78,6 +80,7 @@ final class StatsStore: ObservableObject {
         }
 
         for (id, snapshot) in fresh { snapshots[id] = snapshot }
+        serviceStatuses = await freshServiceStatuses
         lastRefresh = Date()
         isRefreshing = false
         await cache.save(snapshots)
@@ -85,5 +88,13 @@ final class StatsStore: ObservableObject {
 
     func snapshot(for profile: AgentProfile) -> AgentSnapshot? {
         snapshots[profile.id]
+    }
+
+    var serviceOutages: [LLMServiceStatus] {
+        serviceStatuses.filter { $0.availability == .outage }
+    }
+
+    var hasServiceOutage: Bool {
+        !serviceOutages.isEmpty
     }
 }

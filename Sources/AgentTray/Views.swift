@@ -104,39 +104,63 @@ struct AgentPanelView: View {
 
     private var footer: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            HStack(spacing: 12) {
-                Text(store.lastRefresh.map { "Updated \($0.compactPastDescription(relativeTo: context.date))" } ?? "Waiting for first refresh")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            VStack(spacing: 0) {
+                if !store.serviceOutages.isEmpty {
+                    HStack(spacing: 7) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(.yellow)
+                            .accessibilityHidden(true)
+                        Text(store.serviceOutages.count == 1 ? "Service outage:" : "Service outages:")
+                            .font(.caption.weight(.medium))
+
+                        ForEach(store.serviceOutages) { status in
+                            Link(status.service.displayName, destination: status.service.statusPageURL)
+                                .font(.caption.weight(.semibold))
+                                .help("Open \(status.service.displayName) status")
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(height: 34)
+                    .background(Color.yellow.opacity(0.10))
+                    .accessibilityElement(children: .contain)
+                    Divider()
+                }
 
                 HStack(spacing: 12) {
-                    Button {
-                        Task { await store.refresh() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .rotationEffect(.degrees(store.isRefreshing && !reduceMotion ? 180 : 0))
-                            .animation(store.isRefreshing && !reduceMotion ? .easeOut(duration: 0.35) : nil, value: store.isRefreshing)
-                            .frame(width: 18, height: 18)
-                    }
-                    .buttonStyle(.borderless)
-                    .disabled(store.isRefreshing)
-                    .help("Refresh agent stats")
-                    .accessibilityLabel(store.isRefreshing ? "Refreshing agent stats" : "Refresh agent stats")
+                    Text(store.lastRefresh.map { "Updated \($0.compactPastDescription(relativeTo: context.date))" } ?? "Waiting for first refresh")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
 
-                    Button {
-                        NSApplication.shared.terminate(nil)
-                    } label: {
-                        Image(systemName: "power")
-                            .frame(width: 18, height: 18)
+                    HStack(spacing: 12) {
+                        Button {
+                            Task { await store.refresh() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .rotationEffect(.degrees(store.isRefreshing && !reduceMotion ? 180 : 0))
+                                .animation(store.isRefreshing && !reduceMotion ? .easeOut(duration: 0.35) : nil, value: store.isRefreshing)
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(store.isRefreshing)
+                        .help("Refresh agent stats and service status")
+                        .accessibilityLabel(store.isRefreshing ? "Refreshing agent stats and service status" : "Refresh agent stats and service status")
+
+                        Button {
+                            NSApplication.shared.terminate(nil)
+                        } label: {
+                            Image(systemName: "power")
+                                .frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Quit Agent Tray")
+                        .accessibilityLabel("Quit Agent Tray")
                     }
-                    .buttonStyle(.borderless)
-                    .help("Quit Agent Tray")
-                    .accessibilityLabel("Quit Agent Tray")
                 }
+                .padding(.horizontal, 14)
+                .frame(height: 40)
             }
-            .padding(.horizontal, 14)
-            .frame(height: 40)
         }
     }
 

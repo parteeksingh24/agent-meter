@@ -10,6 +10,7 @@ struct AgentTrayTests {
         try grokLogAggregatesNetTokensAndLatestQuota()
         try codexLocalTokenTotalsUseCumulativeDeltas()
         compactCounts()
+        parsesLLMServiceStatuses()
         if CommandLine.arguments.contains("--live") {
             await liveProviderProbe()
         }
@@ -80,6 +81,34 @@ struct AgentTrayTests {
         expect(Int64(2_000_000).compactCount == "2M", "million count formatting")
     }
 
+    static func parsesLLMServiceStatuses() {
+        let openAIOperational = Data(#"{"status":{"indicator":"none"}}"#.utf8)
+        let openAIOutage = Data(#"{"status":{"indicator":"minor"}}"#.utf8)
+        expect(LLMServiceStatusProvider.parseOpenAIStatus(openAIOperational) == .operational, "OpenAI operational status")
+        expect(LLMServiceStatusProvider.parseOpenAIStatus(openAIOutage) == .outage, "OpenAI outage status")
+
+        let xAIOutage = Data("""
+        <rss><channel><item><category>outage</category><category>active</category></item></channel></rss>
+        """.utf8)
+        let xAIResolved = Data("""
+        <rss><channel><item><category>available</category><category>resolved</category></item></channel></rss>
+        """.utf8)
+        let xAIUnrelatedActiveNotice = Data("""
+        <rss><channel>
+          <item><category>available</category><category>active</category></item>
+          <item><category>outage</category><category>resolved</category></item>
+        </channel></rss>
+        """.utf8)
+        expect(LLMServiceStatusProvider.parseXAIStatus(xAIOutage) == .outage, "xAI outage status")
+        expect(LLMServiceStatusProvider.parseXAIStatus(xAIResolved) == .operational, "xAI operational status")
+        expect(LLMServiceStatusProvider.parseXAIStatus(xAIUnrelatedActiveNotice) == .operational, "xAI incident status stays scoped to one item")
+
+        let azureOperational = Data("<rss><channel><title>Azure Status</title></channel></rss>".utf8)
+        let azureOutage = Data("<rss><channel><title>Azure Status</title><item><title>Active service issue</title></item></channel></rss>".utf8)
+        expect(LLMServiceStatusProvider.parseAzureStatus(azureOperational) == .operational, "Azure operational status")
+        expect(LLMServiceStatusProvider.parseAzureStatus(azureOutage) == .outage, "Azure outage status")
+    }
+
     static func codexLocalTokenTotalsUseCumulativeDeltas() throws {
         guard let now = ISO8601DateFormatter().date(from: "2026-08-28T14:00:00Z") else {
             throw TestError.invalidFixtureDate
@@ -97,6 +126,9 @@ struct AgentTrayTests {
     }
 
     static func liveProviderProbe() async {
+        let serviceStatuses = await LLMServiceStatusProvider().fetchStatuses()
+        print("LLM services: \(serviceStatuses.map { "\($0.service.displayName)=\($0.availability)" }.joined(separator: ", "))")
+
         let settings = AppSettings(defaults: UserDefaults(suiteName: "AgentTrayLiveProbe")!)
         let profiles = ProfileCatalog().discover(settings: settings)
         print("Live profiles: \(profiles.map(\.displayName).joined(separator: ", "))")

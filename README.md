@@ -1,27 +1,89 @@
-# Agent Tray
+# Agent Meter
 
-Agent Tray is a native macOS menu-bar utility for monitoring local Grok and Codex profiles. It shows available quota windows, reset times, recent token activity, session activity, and provider health without storing prompts or credentials.
+See how much quota you have left and when it resets, right in your Mac's menu bar. Agent Meter works with Claude Code, Codex, Grok, and Antigravity.
 
-## Requirements
+[Install from source](#install-and-update) · [Supported providers](#supported-providers) · [Privacy](#what-it-reads-stores-and-sends)
 
-- macOS 14 or later
-- Swift 5.10 or later
-- Grok and/or Codex installed locally
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/overview-light.png">
+  <img alt="Sample readings with 62% of the Claude Code five-hour limit left and weekly limits for Codex, Grok, and Antigravity" src="docs/images/overview-light.png" width="420">
+</picture>
 
-## Build and test
+## Install and update
+
+Requires macOS 14 or later, Swift 6.1 or later, and write access to `/Applications`. Install Xcode Command Line Tools with `xcode-select --install` if needed.
 
 ```sh
-./scripts/test.sh
-./scripts/package.sh
-open ".build/Agent Tray.app"
+git clone https://github.com/parteeksingh24/agent-meter.git
+cd agent-meter
+./scripts/install.sh
 ```
 
-The packaging script creates an ad-hoc signed local app bundle. Move it to `/Applications` before enabling Launch at Login.
+The installer runs tests, builds the app, and opens `/Applications/Agent Meter.app`. If startup fails, it restores the previous version. Agent Meter uses your existing CLI logins or starts each CLI's [sign-in flow](docs/provider-data.md#sign-in) from the app.
 
-## Data access
+<details>
+<summary>Update, roll back, automatic updates, and uninstall</summary>
 
-- Codex quota and account usage come from the local `codex app-server` protocol.
-- Codex profile activity comes from session metadata under `$CODEX_HOME` or `~/.codex`.
-- Grok quota and activity are estimates derived from metadata in `~/.grok/logs/unified.jsonl`.
+Update from source:
 
-Agent Tray does not read or persist prompts, responses, or credential values. Azure-backed Codex profiles show local activity when their existing process environment cannot provide authenticated quota data.
+```sh
+git pull --ff-only && ./scripts/install.sh
+```
+
+Restore the previous app without changing your data:
+
+```sh
+./scripts/install.sh --rollback
+```
+
+**Automatic updates** build and install commits from `origin/main` with your user privileges. Enable [automatic updates](docs/development.md#automatic-updates) only if you trust that branch.
+
+**Uninstall**
+
+1. If you enabled automatic updates, run `./scripts/install.sh --uninstall-auto`.
+2. Turn off **Open at login** in **Customize**, then quit Agent Meter.
+3. Move `/Applications/Agent Meter.app` to the Trash.
+4. To remove stored history, account settings, backups, and exports as well, delete these paths:
+   - `~/Library/Application Support/io.github.parteeksingh24.AgentMeter`
+   - `~/Library/Application Support/AgentMeterInstaller.noindex`
+   - `~/Library/Application Support/Agent Tray` (if you used Agent Tray and want to stop reimport)
+   - `~/.agent-usage/usage.json`
+
+</details>
+
+## Supported providers
+
+| Provider | What you can check |
+| --- | --- |
+| **Claude Code** | Five-hour, weekly, and model limits, plus extra usage |
+| **Codex** | Account limits, credits, and available resets |
+| **Grok** | Weekly or plan limits and prepaid balance |
+| **Antigravity** | Limits for Gemini and the shared Claude and GPT pool |
+
+- **Refresh and pace.** Checks Claude Code, Codex, and Grok every five minutes, and [Antigravity on demand](docs/provider-data.md#antigravity-source). A failed check keeps the last good reading and its timestamp. Once enough window time passes, the chart [estimates](docs/provider-data.md#estimate) whether quota will last until reset.
+- **Accounts and menu bar.** Add extra Claude Code, Codex, or Grok accounts in **Customize** ([Additional accounts](docs/provider-data.md#additional-accounts)), and pin any window with **Featured limit**.
+- **Local history and cost.** Review 7, 14, 21, or 30 days of token use and estimated cost on this Mac for those three providers. Claude Code and Codex estimates use [API rates](docs/provider-data.md#estimated-cost), and Grok supplies its own estimate.
+
+## What it reads, stores, and sends
+
+- **Reads.** Your installed CLIs and local session files. Never sends prompts or reads macOS keychain items. For Codex, checks `$CODEX_HOME/auth.json` in memory to verify login identity.
+- **Stores.** Usage history in `usage.sqlite` and account names and paths in `accounts.json` under `~/Library/Application Support/io.github.parteeksingh24.AgentMeter/`. Never saves chats, credentials, provider emails, or raw account IDs. See [file permissions](SECURITY.md#scope-and-trust-boundaries).
+- **Network.** Each vendor CLI makes its own account requests. Agent Meter checks public status feeds for OpenAI, Claude, and xAI without credentials (turn off via **Service status** in **Customize**).
+
+<details>
+<summary>Read limits from a script (<code>~/.agent-usage/usage.json</code>)</summary>
+
+Agent Meter writes default-account limits for Claude Code, Codex, and Grok to `~/.agent-usage/usage.json`. Check `status` and `read_at` before trusting a reading. See the [export schema](docs/provider-data.md#usagejson-export) for fields and error behavior.
+
+</details>
+
+## Docs
+
+[Development](docs/development.md) · [Architecture](docs/architecture.md) · [Provider data](docs/provider-data.md) · [Design](docs/design/README.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## Credits and license
+
+[Jeff Haynie](https://x.com/jhaynie) created Agent Tray as a personal side project, and [Parteek Singh](https://github.com/parteeksingh24) rebuilt and expanded it into Agent Meter. The [original design](docs/design/README.md#design-origin) used [Graphical](https://graphicalui.com) before moving into native SwiftUI.
+
+Released under the [MIT license](LICENSE). Product names and provider marks belong to their respective owners, are used solely to identify supported tools, and do not imply affiliation or endorsement. See [third-party notices](Resources/Licenses/THIRD-PARTY-NOTICES.txt).

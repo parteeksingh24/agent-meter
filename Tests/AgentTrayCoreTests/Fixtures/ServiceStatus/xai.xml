@@ -1,0 +1,20 @@
+<?xml version='1.0' encoding='utf-8'?>
+<rss version="2.0">
+  <channel>
+    <title>SpaceXAI System Status</title>
+    <link>https://status.x.ai</link>
+    <description>Incident history for xAI services.</description>
+    <item>
+      <title>[grok.com] grok.com</title>
+      <pubDate>Wed, 07 Oct 2026 00:24:33 GMT</pubDate>
+      <category>outage</category>
+      <category>resolved</category>
+    </item>
+    <item>
+      <title>[Voice] Enterprise Voice Degraded</title>
+      <pubDate>Tue, 06 Oct 2026 19:03:00 GMT</pubDate>
+      <category>disruption</category>
+      <category>resolved</category>
+    </item>
+  </channel>
+</rss>

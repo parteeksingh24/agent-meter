@@ -1,1 +1,9 @@
 .build
+.DS_Store
+.swiftpm/
+*.xcuserstate
+.env
+.env.*
+*.p12
+*.pem
+*.mobileprovision

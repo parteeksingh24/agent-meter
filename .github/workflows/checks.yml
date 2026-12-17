@@ -1,0 +1,64 @@
+name: Checks
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Classify changes and whitespace
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run_macos: ${{ steps.filter.outputs.run_macos }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check committed whitespace and build-relevant paths
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "pull_request" && -n "$BASE_SHA" ]]; then
+            git diff --check "${BASE_SHA}...HEAD"
+            status=0
+            git diff --quiet --no-renames "${BASE_SHA}...HEAD" -- \
+              Sources Tests Resources Package.swift Package.resolved \
+              scripts/test.sh scripts/package.sh scripts/verify.sh scripts/install.sh \
+              .github/workflows/checks.yml .github/workflows/release.yml || status=$?
+            case "$status" in
+              0) echo "run_macos=false" >> "$GITHUB_OUTPUT" ;;
+              1) echo "run_macos=true" >> "$GITHUB_OUTPUT" ;;
+              *) exit "$status" ;;
+            esac
+          else
+            echo "run_macos=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  macos:
+    name: macOS verify
+    needs: changes
+    if: needs.changes.outputs.run_macos == 'true' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - run: swift --version
+      - run: ./scripts/verify.sh

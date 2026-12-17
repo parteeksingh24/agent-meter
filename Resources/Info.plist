@@ -5,15 +5,17 @@
     <key>CFBundleDevelopmentRegion</key>
     <string>en</string>
     <key>CFBundleDisplayName</key>
-    <string>Agent Tray</string>
+    <string>Agent Meter</string>
     <key>CFBundleExecutable</key>
-    <string>AgentTray</string>
+    <string>AgentMeter</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundleIdentifier</key>
-    <string>com.agentuity.AgentTray</string>
+    <string>io.github.parteeksingh24.AgentMeter</string>
     <key>CFBundleInfoDictionaryVersion</key>
     <string>6.0</string>
     <key>CFBundleName</key>
-    <string>Agent Tray</string>
+    <string>Agent Meter</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
@@ -26,5 +28,7 @@
     <true/>
     <key>NSHighResolutionCapable</key>
     <true/>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2026 Jeff Haynie and Parteek Singh.</string>
 </dict>
 </plist>

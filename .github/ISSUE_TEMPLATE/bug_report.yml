@@ -1,0 +1,52 @@
+name: Bug report
+description: Report incorrect readings, crashes, sign-in failures, or UI bugs.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Never paste API keys, OAuth tokens, emails, account IDs, or conversation transcripts.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected.
+    validations:
+      required: true
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Affected provider
+      options:
+        - Claude Code
+        - Codex
+        - Grok
+        - Antigravity
+        - General / UI / Installer
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and chip
+      placeholder: e.g. macOS 15.3 (arm64)
+    validations:
+      required: true
+  - type: input
+    id: app_version
+    attributes:
+      label: Agent Meter version or commit
+      placeholder: e.g. 0.1.0 or git rev-parse --short HEAD
+    validations:
+      required: true
+  - type: input
+    id: cli_version
+    attributes:
+      label: Provider CLI version (if applicable)
+      placeholder: e.g. claude --version / codex --version / grok --version / agy --version
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Include the smallest steps needed to see the bug.
+    validations:
+      required: true

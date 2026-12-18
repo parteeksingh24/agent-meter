@@ -84,6 +84,6 @@ Agent Meter writes default-account limits for Claude Code, Codex, and Grok to `~
 
 ## Credits and license
 
-[Jeff Haynie](https://x.com/jhaynie) created Agent Tray as a personal side project, and [Parteek Singh](https://github.com/parteeksingh24) rebuilt and expanded it into Agent Meter. The [original design](docs/design/README.md#design-origin) used [Graphical](https://graphicalui.com) before moving into native SwiftUI.
+Built on early work by [Jeff Haynie](https://x.com/jhaynie). The [original design](docs/design/README.md#design-origin) used [Graphical](https://graphicalui.com) before moving into native SwiftUI.
 
 Released under the [MIT license](LICENSE). Product names and provider marks belong to their respective owners, are used solely to identify supported tools, and do not imply affiliation or endorsement. See [third-party notices](Resources/Licenses/THIRD-PARTY-NOTICES.txt).

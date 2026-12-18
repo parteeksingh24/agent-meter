@@ -1,6 +1,4 @@
-import AppKit
 import Foundation
-import SwiftUI
 import Testing
 @testable import AgentTray
 @testable import AgentTrayCore
@@ -391,7 +389,7 @@ struct QuotaEstimateTests {
         item.readsOnItsOwn = false
         let samples = try polls(from: now.addingTimeInterval(-hour), through: now.addingTimeInterval(-300), resetsAt: reset, window: 300) { _ in 80 }
         #expect(QuotaHistory(item: item, samples: samples, now: now).estimate == nil)
-        #expect(HeadroomReadout.side(item, runOut: nil, now: now) == .init(title: "Reset", detail: "1 min ago"))
+        #expect(HeadroomReadout.side(item, now: now) == .init(title: "Reset", detail: "1 min ago"))
     }
 
     @Test("A weekly window waits a tenth of the week")
@@ -490,39 +488,27 @@ struct QuotaEstimateTests {
 @MainActor
 struct HeadroomReadoutTests {
     private let reset = now.addingTimeInterval(2 * hour)
-    private let runOut = now.addingTimeInterval(45 * 60)
 
-    @Test("A run-out takes the second line and moves the countdown up beside the reset")
-    func announced() throws {
-        let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 80), runOut: runOut, now: now))
-        let (resets, runsOut) = (Format.resetMoment(reset, now: now), Format.resetMoment(runOut, now: now))
-        #expect(side == .init(title: "Resets \(resets)", until: "in 2h", detail: "0% around \(runsOut)"))
-        #expect(side.spoken == "resets \(resets), in 2h, 0% around \(runsOut)")
-    }
-
-    @Test("Without a run-out the reset keeps its countdown below, and a used-up window ignores one")
-    func quiet() throws {
+    @Test("The reset keeps its countdown when the chart predicts an early run-out")
+    func earlyRunOut() throws {
+        let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 80), now: now))
         let resets = Format.resetMoment(reset, now: now)
-        let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 30), runOut: nil, now: now))
         #expect(side == .init(title: "Resets \(resets)", detail: "in 2h"))
         #expect(side.spoken == "resets \(resets), in 2h")
-        #expect(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 100), runOut: runOut, now: now)
+    }
+
+    @Test("A used-up window shows when the allowance comes back")
+    func exhausted() throws {
+        let resets = Format.resetMoment(reset, now: now)
+        #expect(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 100), now: now)
             == .init(title: "Back \(resets)", detail: "in 2h"))
     }
 
     @Test("A window that has not started keeps its own two lines")
     func notStarted() throws {
-        let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: nil, used: 0), runOut: nil, now: now))
+        let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: nil, used: 0), now: now))
         #expect(side == .init(title: "Not started", detail: "Opens on first use", detailIsData: false))
         #expect(side.spoken == "not started, opens on first use")
-    }
-
-    @Test("The countdown beside the title does not change the column's height")
-    func sameHeight() {
-        let height = { (until: String?) in
-            NSHostingView(rootView: ReadoutSide(title: "Resets Thu 19:00", until: until, detail: "0% around Thu 14:00", detailIsData: true)).fittingSize.height
-        }
-        #expect(height("in 4h 59m") == height(nil))
     }
 }
 

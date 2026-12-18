@@ -91,7 +91,6 @@ struct QuotaChart: View {
             ForEach(labels.gaps, id: \.self) { x in
                 PlotLabel(text: "no data", color: Theme.Chart.axisLabel, x: x, bottom: plot.maxY - Theme.Spacing.xxs, anchor: .center)
             }
-            // A ray that ends on or rounds to the floor carries no label. The readout says when, if announced
             if let estimate = history.estimate, estimate.showsPlotLabel, let point = labels.estimate {
                 // Knocked out of the gridlines and dashes it crosses. Placed through a Layout so an unplaceable label
                 // collapses synchronously on the first pass instead of clamping onto ink

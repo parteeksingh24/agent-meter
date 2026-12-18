@@ -3,8 +3,6 @@ import SwiftUI
 
 // MARK: - Readouts
 
-/// "62% left" with the reset time and countdown, or with when it runs out at this window's rate if that comes first.
-/// Clicking a real 0% makes it doze for a moment
 struct HeadroomReadout: View {
     let item: AllowanceItem
     let now: Date
@@ -13,14 +11,11 @@ struct HeadroomReadout: View {
     @State private var dozes = 0
     @State private var stillDozes = 0
     @State private var wake: Task<Void, Never>?
-    @Environment(\.historyCache) private var cache
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let caption = item.readoutCaption(now: now)
-        // The same samples and calculation as the chart below, so the two never disagree
-        let runOut = cache.quota(item.id).flatMap { QuotaHistory(item: item, samples: $0, now: now).estimate?.announcedRunOut }
-        let side = Self.side(item, runOut: runOut, now: now)
+        let side = Self.side(item, now: now)
         // The countdown sits on the number's baseline
         HStack(alignment: .lastTextBaseline) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -44,7 +39,7 @@ struct HeadroomReadout: View {
             .onTapGesture(perform: doze)
             Spacer(minLength: Theme.Spacing.s)
             if let side {
-                ReadoutSide(title: side.title, until: side.until, detail: side.detail, detailIsData: side.detailIsData)
+                ReadoutSide(title: side.title, detail: side.detail, detailIsData: side.detailIsData)
             }
         }
         .accessibilityElement(children: .ignore)
@@ -55,30 +50,20 @@ struct HeadroomReadout: View {
 
     struct Side: Equatable {
         let title: String
-        /// The countdown, when it shares the title's line
-        var until: String?
         let detail: String
         var detailIsData = true
 
-        /// What VoiceOver reads after the percent: "resets 17:00, in 2h, 0% around 15:45"
         var spoken: String {
-            [title.lowercasedFirst, until, detail.lowercasedFirst].compactMap { $0 }.joined(separator: ", ")
+            "\(title.lowercasedFirst), \(detail.lowercasedFirst)"
         }
     }
 
-    /// The right column: when the limit resets over how long until then, or that the window has not started. A limit
-    /// that runs out first moves the countdown up beside the reset and says when on the second line. A used-up reading
-    /// can arrive before its samples do, and no longer has anything to run out
-    static func side(_ item: AllowanceItem, runOut: Date?, now: Date) -> Side? {
+    static func side(_ item: AllowanceItem, now: Date) -> Side? {
         guard let reset = item.allowance.resetsAt else {
             return item.allowance.notStarted ? Side(title: "Not started", detail: "Opens on first use", detailIsData: false) : nil
         }
         let until = Format.untilPhrase(reset, now: now, readsOnItsOwn: item.readsOnItsOwn)
-        guard let runOut, reset > now, !item.isExhausted else {
-            return Side(title: title(item, reset: reset, now: now), detail: until)
-        }
-        let moments = Format.runOutMoments(runOut: runOut, reset: reset, now: now)
-        return Side(title: "\(item.resetVerb.capitalizedFirst) \(moments.reset)", until: until, detail: "0% around \(moments.runOut)")
+        return Side(title: title(item, reset: reset, now: now), detail: until)
     }
 
     /// "Back 17:23" or "Resets Thu 09:00", then "Reset" once the moment passed
@@ -133,26 +118,16 @@ struct ValueReadout: View {
     }
 }
 
-/// The right column of a readout: a medium title over a caption. Always two lines of one height, with or without `until`
 struct ReadoutSide: View {
     let title: String
-    /// Follows the title on its line: "Resets 17:00 · in 2h"
-    var until: String?
     let detail: String
     let detailIsData: Bool
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 0) {
-            HStack(alignment: .firstTextBaseline, spacing: 0) {
-                Text(title)
-                    .themeText(.title)
-                    .foregroundStyle(Theme.Colors.neutral10)
-                if let until {
-                    Text(" · \(until)")
-                        .themeText(.caption)
-                        .foregroundStyle(Theme.Colors.neutral7)
-                }
-            }
+            Text(title)
+                .themeText(.title)
+                .foregroundStyle(Theme.Colors.neutral10)
             Text(detail)
                 .themeText(detailIsData ? .dataCaption : .caption)
                 .foregroundStyle(Theme.Colors.neutral7)

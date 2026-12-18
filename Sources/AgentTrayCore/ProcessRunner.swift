@@ -151,7 +151,9 @@ public enum ProcessRunner {
         do {
             let result: ProcessResult = try await withTaskCancellationHandler {
                 try await withCheckedThrowingContinuation { continuation in
-                    DispatchQueue.global(qos: .utility).async {
+                    // Run each blocking poll() pump on its own thread instead of DispatchQueue.global(),
+                    // so concurrent subprocesses cannot exhaust libdispatch's shared 64-thread pool.
+                    let thread = Thread {
                         do {
                             let result = try Pump(configuration: configuration, cancellation: cancellation).run()
                             continuation.resume(returning: result)
@@ -159,6 +161,9 @@ public enum ProcessRunner {
                             continuation.resume(throwing: error)
                         }
                     }
+                    thread.qualityOfService = .utility
+                    thread.name = "AgentTrayCore.ProcessRunner"
+                    thread.start()
                 }
             } onCancel: {
                 cancellation.cancel()

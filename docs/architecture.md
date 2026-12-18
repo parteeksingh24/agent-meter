@@ -87,11 +87,11 @@ The database lives at `~/Library/Application Support/io.github.parteeksingh24.Ag
 
 After each pass, when its snapshots changed, `UsageSampler` hands them to `UsageExportFile`, which writes `~/.agent-usage/usage.json` for bots and scripts. The file carries plan-limit windows only, for Claude Code, Codex, and Grok. Antigravity stays out of schema 1. See the [`usage.json` export](provider-data.md#usagejson-export) for the schema.
 
-An earlier JSON writer, `SnapshotCache`, wrote `~/Library/Application Support/AgentTray/snapshots.json`. Commit `fc784cb` removed it on October 7, 2026, so the app would not run two persistence systems for the same readings. That rule still holds. SQLite stays the only store the app reads. `usage.json` is a one-way projection of it for outside readers, and the app never reads it back.
+An earlier JSON writer, `SnapshotCache`, wrote `~/Library/Application Support/AgentTray/snapshots.json`. It was removed during the native rebuild so the app would not run two persistence systems for the same readings. That rule still holds. SQLite stays the only store the app reads. `usage.json` is a one-way projection of it for outside readers, and the app never reads it back.
 
 ### Retired providers
 
-Cursor, Devin, Azure AI resources, and OpenCode were removed. The tag `pre-provider-removal`, commit `5b158e8`, is the last build with them. `UsageDatabase.snapshots()` skips any binding whose provider this build doesn't know, so an old database still opens; their stored observations still participate in schema migrations and the 90-day retention window.
+Cursor, Devin, Azure AI resources, and OpenCode were removed before the public release. `UsageDatabase.snapshots()` skips any binding whose provider this build doesn't know, so an old database still opens; their stored observations still participate in schema migrations and the 90-day retention window.
 
 `UsageDatabase.retiredSourceIDs` lists sources this build no longer runs for a provider it still meters. A connection that only a retired source collected reads as absent. Today the list holds `grok.billing.v1`, so its private-endpoint readings never return as a Grok quota bar.
 

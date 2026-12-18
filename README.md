@@ -61,7 +61,7 @@ Restore the previous app without changing your data:
 | **Grok** | Weekly or plan limits and prepaid balance |
 | **Antigravity** | Limits for Gemini and the shared Claude and GPT pool |
 
-- **Refresh and pace.** Checks Claude Code, Codex, and Grok every five minutes, and [Antigravity on demand](docs/provider-data.md#antigravity-source). A failed check keeps the last good reading and its timestamp. Once enough window time passes, the chart [estimates](docs/provider-data.md#estimate) whether quota will last until reset.
+- **Refresh and pace.** Checks Claude Code, Codex, and Grok every five minutes, and [Antigravity on demand](docs/provider-data.md#antigravity-source). A failed check keeps the last good reading and its timestamp. The countdown shows time until reset. Once enough window time passes, the chart [estimates](docs/provider-data.md#estimate) whether quota will last until reset.
 - **Accounts and menu bar.** Add extra Claude Code, Codex, or Grok accounts in **Customize** ([Additional accounts](docs/provider-data.md#additional-accounts)), and pin any window with **Featured limit**.
 - **Local history and cost.** Review 7, 14, 21, or 30 days of token use and estimated cost on this Mac for those three providers. Claude Code and Codex estimates use [API rates](docs/provider-data.md#estimated-cost), and Grok supplies its own estimate.
 

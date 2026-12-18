@@ -82,7 +82,7 @@ The nav bar is one row. Back, the 22 pt mark, the name with its pill, favorite, 
 
 The account's plan hangs under the name in the detail nav, such as "Claude Ultra" or "ChatGPT Pro 200", in `caption` text in `neutral-7`. It shows on every detail tab, above any resource chips, and truncates at its tail. The mark stays on the name row and doesn't center against the plan. The plan never shares the name's row, because the status pill there never truncates and would push the plan out during an incident. Overview rows, the featured block, and the menu bar leave the plan out. A provider that names no plan, or a plan code the app has no name for, shows none and leaves no gap. A signed-out account has none either, since its last plan may no longer be its plan. VoiceOver reads the plan once, with the name, for example "Codex Personal, ChatGPT Pro 200 plan". The [provider data contract](../provider-data.md#plan-names) says where each name comes from.
 
-The headroom readout doesn't show the plan. The number and "left" sit on the left. The reset, "Resets Sun 10:55", sits on the right over the countdown, "in 3d", and the countdown shares the number's baseline. An announced run-out takes the countdown's line, as [Quiet estimate](#quiet-estimate) describes. A limit with no reset keeps the same height.
+The headroom readout doesn't show the plan. The number and "left" sit on the left. The reset, "Resets Sun 10:55", sits on the right over the countdown, "in 3d", and the countdown shares the number's baseline. A limit with no reset keeps the same height.
 
 All of these use only a status a check confirmed in the last 15 minutes, for providers you use. A retained outage older than that may be over, so it stops warning until a check confirms it again.
 
@@ -407,11 +407,9 @@ A 1 pt `neutral-5` dashed line runs from the current point to a small hollow poi
 
 When the rate hits 0% at or before the reset, the same dash ends at that moment on the floor, with the same hollow point and no label. The plot never shows "~0%" or a clock time.
 
-An announced run-out appears in the headroom readout, on the overview and in Limits. The countdown moves up beside the reset, and the second line says when: "Resets 17:00 · in 2h" over "0% around 15:45". The countdown is then in the `caption` role in `neutral-7`, and the second line in `dataCaption` in `neutral-7`. The column keeps its two lines and its height. Otherwise the readout keeps the reset over its countdown. Neither the dash nor the readout animates. This is "05 · Council Winner · Silent Floor Ray + ReadoutSide" on page "Quota projection · proposal (Dec 16)".
+On Overview and in Limits, the reset stays above its countdown even when the chart projects an early run-out. Only the chart gives the estimate. Neither the dash nor the readout animates. See "07 · Reset and countdown" on the Paper page "Quota projection · proposal (Dec 16)".
 
-No other caption or fact tile repeats the estimate.
-
-VoiceOver reads "About 77% left at reset at this window's rate" in the chart's value. For an announced run-out it reads "At this window's rate, runs out around 15:45, before the 17:00 reset", and the headroom readout adds "resets 17:00, in 2h, 0% around 15:45". An unannounced one reads "About 0% left at reset at this window's rate". The quiet estimate is "5 · Fix + quiet estimate", approved in Paper on October 9, 2026 (page `p-A-0`, artboard `C2Z-1`).
+VoiceOver reads "About 77% left at reset at this window's rate" in the chart's value. For an announced run-out it reads "At this window's rate, runs out around 15:45, before the 17:00 reset". An unannounced one reads "About 0% left at reset at this window's rate". The quiet estimate is "5 · Fix + quiet estimate", approved in Paper on October 9, 2026 (page `p-A-0`, artboard `C2Z-1`).
 
 ### Captions and hover
 

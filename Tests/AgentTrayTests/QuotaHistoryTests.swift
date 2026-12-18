@@ -492,12 +492,12 @@ struct HeadroomReadoutTests {
     private let reset = now.addingTimeInterval(2 * hour)
     private let runOut = now.addingTimeInterval(45 * 60)
 
-    @Test("A run-out takes the second line and moves the countdown up beside the reset")
-    func announced() throws {
+    @Test("The reset keeps its countdown when the chart predicts an early run-out")
+    func earlyRunOut() throws {
         let side = try #require(HeadroomReadout.side(try item(window: 300, resetsAt: reset, used: 80), runOut: runOut, now: now))
-        let (resets, runsOut) = (Format.resetMoment(reset, now: now), Format.resetMoment(runOut, now: now))
-        #expect(side == .init(title: "Resets \(resets)", until: "in 2h", detail: "0% around \(runsOut)"))
-        #expect(side.spoken == "resets \(resets), in 2h, 0% around \(runsOut)")
+        let resets = Format.resetMoment(reset, now: now)
+        #expect(side == .init(title: "Resets \(resets)", detail: "in 2h"))
+        #expect(side.spoken == "resets \(resets), in 2h")
     }
 
     @Test("Without a run-out the reset keeps its countdown below, and a used-up window ignores one")

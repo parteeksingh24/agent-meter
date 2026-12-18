@@ -6,7 +6,7 @@ A few accepted states live on the "Chart explorations" page (`p-A-0`) and are na
 
 > This document and [Native theme](native-theme.md) are the active UI spec for contributors. Paper file references below record the original design explorations (last synced October 9, 2026, at token hash `87c7371a`).
 
-> Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode. Their design specs live at tag `pre-provider-removal`. See [Retired providers](../architecture.md#retired-providers).
+> Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode before those providers were retired. See [Retired providers](../architecture.md#retired-providers).
 
 ## Appearance and interaction
 

@@ -4,7 +4,7 @@ This page lists the usage sources verified for Claude Code, Codex, Grok, and Ant
 
 The native app registers these sources through `ProviderSources.standard()`. Account readings and local activity have separate identities and freshness.
 
-Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode. The last build with them is tagged `pre-provider-removal`. Unknown provider bindings are skipped on open, while stored observations remain subject to schema migrations and 90-day retention. See [Retired providers](architecture.md#retired-providers).
+Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode before those providers were retired. Unknown provider bindings are skipped on open, while stored observations remain subject to schema migrations and 90-day retention. See [Retired providers](architecture.md#retired-providers).
 
 Unsupported fields stay hidden; failed reads retain their last-good values.
 

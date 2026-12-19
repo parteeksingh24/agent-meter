@@ -102,7 +102,7 @@ It writes PNGs of the screen before adding, while waiting for sign-in with the s
 
 ## Screenshot the accounts screen
 
-Render each state of the Additional accounts screen for Claude Code, Codex, and Grok. Fixture accounts run a fake `claude` that never signs in, collect no real account, and never touch the pasteboard:
+Render each state of the Additional accounts screen for Claude Code, Codex, and Grok. Fixture accounts run one fake CLI for all three tools, collect no real account, and never touch the pasteboard:
 
 ```sh
 AGENT_TRAY_SCREENSHOTS=/tmp/agent-meter-shots ./scripts/test.sh --filter AccountsScreenshots

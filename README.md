@@ -44,11 +44,12 @@ Restore the previous app without changing your data:
 1. If you enabled automatic updates, run `./scripts/install.sh --uninstall-auto`.
 2. Turn off **Open at login** in **Customize**, then quit Agent Meter.
 3. Move `/Applications/Agent Meter.app` to the Trash.
-4. To remove history, account settings, backups, cached files, and exports, delete any of these paths that remain.
+4. To remove history, account settings, backups, cached files, logs, and exports, delete any of these paths that remain:
    - `~/Library/Application Support/io.github.parteeksingh24.AgentMeter`
    - `~/Library/Application Support/AgentMeterInstaller.noindex`
    - `~/Library/Application Support/Agent Tray` (if you used Agent Tray and want to stop reimport)
    - `~/Library/Caches/io.github.parteeksingh24.AgentMeter`
+   - `~/Library/Logs/Agent Meter Updater.log*` (if you enabled automatic updates)
    - `~/.agent-usage/usage.json`
 5. To clear app preferences, run `defaults delete io.github.parteeksingh24.AgentMeter`. If you reinstall, Agent Meter can import old Agent Tray preferences again.
 

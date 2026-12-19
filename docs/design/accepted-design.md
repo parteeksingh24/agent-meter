@@ -48,12 +48,14 @@ A pin features that exact provider, account or resource, and metric, even when t
 
 ## Theme details
 
+The native theme changes these details from the [original theme](README.md#design-origin):
+
 - Visible edges in dark appearance.
 - Display tracking.
 - Compact Select controls and options use the `xs` text role, matching Customize. Their menus reuse the accepted popover shadow.
 - The compact coverage Popover also uses `xs` text and the accepted menu shadow. Tabs use neutral labels in both appearances, with a medium-weight selection and a 2 px underline.
 - A shadow that approximates the system window shadow.
-- Additional color roles include `usage-ink-neon`, `usage-ink-blue`, `usage-ink-purple`, `usage-fill-teal`, `usage-ink-teal`, and `usage-warning-edge`.
+- These added color roles: `usage-ink-neon`, `usage-ink-blue`, `usage-ink-purple`, `usage-fill-teal`, `usage-ink-teal`, and `usage-warning-edge`.
 
 Paper's SVG gradient stops use literal values because of a Paper rendering limitation. Define the native values as named tokens.
 
@@ -126,7 +128,7 @@ Only fresh readings count, so a stale lead, balance, or pool never claims room.
 
 The row uses the longest caption that fits without truncating. "Back Wed · credits available" shortens to "Credits available". The day sits beside 0% so it clearly refers to the limit's return. If nothing else works, "Weekly limit · back Tue" shortens to "Back Tue". Without a reset time or another way to keep working, the row reads "Weekly limit".
 
-Within a day, the row tries "back in 14h" first. If the countdown leaves too little room, it tries the clock time for a same-day reset ("Back 20:55 · credits available") or the weekday for a reset after midnight.
+Within a day, the row tries "back in 14h" first. If the countdown is too wide beside what still works, it tries the clock time for a same-day reset ("Back 20:55 · credits available") or the weekday for a reset after midnight.
 
 The caption column is 188 pt wide.
 

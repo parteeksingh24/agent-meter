@@ -2,7 +2,7 @@
 
 ## Verified configuration contract
 
-These findings use Codex CLI 0.160.1 at [`d27764b`](https://github.com/openai/codex/tree/d27764b82f7118f674371e6d6e76271d9d606edb). The reference checkout's HEAD is newer, so it is not the version used here.
+These findings use Codex CLI 0.160.1 at [`d27764b`](https://github.com/openai/codex/tree/d27764b82f7118f674371e6d6e76271d9d606edb).
 
 | Setting or source | Meaning in 0.160.1 |
 | --- | --- |

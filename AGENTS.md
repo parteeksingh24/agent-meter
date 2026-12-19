@@ -11,14 +11,16 @@ Run these from the repository root.
 | Swift code or tests | `./scripts/test.sh --filter <Suite>`, then `./scripts/verify.sh` |
 | UI or layout | Matching screenshot suite (`AGENT_TRAY_SCREENSHOTS=<dir> ./scripts/test.sh --filter <Suite>`) or [live panel probe](docs/development.md#inspect-the-live-panel), then `./scripts/verify.sh` |
 | Docs or agent instructions | `./scripts/check-docs.sh` |
-| Shell scripts | `bash -n scripts/check-docs.sh`, `for f in scripts/*.sh; do [[ "$f" == scripts/check-docs.sh ]] || zsh -n "$f"; done`, then `./scripts/verify.sh` |
+| Shell scripts | Run `zsh -n <script>` for each changed script (use `bash -n scripts/check-docs.sh` for the docs checker), then `./scripts/verify.sh`. |
 
-`./scripts/verify.sh` is the full local check: whitespace, tests, release packaging, bundle metadata, bundled font licenses, and `codesign`. It passes arguments to both `swift test` and `swift build`, so omit `--filter`.
+The [release check](docs/development.md#verify-the-release) passes arguments to both `swift test` and `swift build`. Omit `--filter` when running `./scripts/verify.sh`.
 
 ## Read before changing
 
 | Change | Read first |
 | --- | --- |
+| New provider | [Adding a provider](docs/architecture.md#adding-a-provider) |
+| Codex homes or `accounts.json` | [Codex instances](docs/codex-instances.md) |
 | Collection, history storage, schedules, or subprocesses | [Architecture](docs/architecture.md) |
 | Provider sources, sign-in, cost, charts, or `usage.json` | [Provider data contract](docs/provider-data.md) |
 | Installer, updater, screenshot suites, or live probe | [Development](docs/development.md) |
@@ -33,7 +35,7 @@ Run these from the repository root.
 
 - Verify provider metrics against real CLI output; keep committed fixtures synthetic.
 - Keep missing data missing, and keep the last good reading when a read fails.
-- Read Antigravity (`agy usage`) only on user-initiated triggers, never on a background timer. See [Antigravity source](docs/provider-data.md#antigravity-source).
+- Keep `AntigravityUsageSource` on `RefreshPolicy.onDemand`. The app reads at launch and on [user requests](docs/provider-data.md#antigravity-source). Google asked tools not to poll `agy usage` unattended.
 - Keep credentials, emails, raw account records, and conversation content out of commits, logs, and history storage.
 
 ## Pitfalls

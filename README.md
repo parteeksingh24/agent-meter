@@ -44,11 +44,14 @@ Restore the previous app without changing your data:
 1. If you enabled automatic updates, run `./scripts/install.sh --uninstall-auto`.
 2. Turn off **Open at login** in **Customize**, then quit Agent Meter.
 3. Move `/Applications/Agent Meter.app` to the Trash.
-4. To remove stored history, account settings, backups, and exports as well, delete these paths:
+4. To remove history, account settings, backups, cached files, logs, and exports, delete any of these paths that remain:
    - `~/Library/Application Support/io.github.parteeksingh24.AgentMeter`
    - `~/Library/Application Support/AgentMeterInstaller.noindex`
    - `~/Library/Application Support/Agent Tray` (if you used Agent Tray and want to stop reimport)
+   - `~/Library/Caches/io.github.parteeksingh24.AgentMeter`
+   - `~/Library/Logs/Agent Meter Updater.log*` (if you enabled automatic updates)
    - `~/.agent-usage/usage.json`
+5. To clear app preferences, run `defaults delete io.github.parteeksingh24.AgentMeter`. If you reinstall, Agent Meter can import old Agent Tray preferences again.
 
 </details>
 
@@ -84,6 +87,6 @@ Agent Meter writes default-account limits for Claude Code, Codex, and Grok to `~
 
 ## Credits and license
 
-Built on early work by [Jeff Haynie](https://x.com/jhaynie). The [original design](docs/design/README.md#design-origin) used [Graphical](https://graphicalui.com) before moving into native SwiftUI.
+Built on early work by [Jeff Haynie](https://x.com/jhaynie). The [design](docs/design/README.md#design-origin) began in [Graphical](https://graphicalui.com).
 
 Released under the [MIT license](LICENSE). Product names and provider marks belong to their respective owners, are used solely to identify supported tools, and do not imply affiliation or endorsement. See [third-party notices](Resources/Licenses/THIRD-PARTY-NOTICES.txt).

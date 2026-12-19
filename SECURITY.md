@@ -2,10 +2,11 @@
 
 ## Reporting a vulnerability
 
-Report suspected security issues privately through GitHub [private vulnerability reporting](https://github.com/parteeksingh24/agent-meter/security/advisories/new "Open a private GitHub security advisory") rather than opening a public issue.
+Report suspected security issues through [GitHub private vulnerability reporting](https://github.com/parteeksingh24/agent-meter/security/advisories/new). Keep the details out of public issues.
 
 ## Scope and trust boundaries
 
-- **Credentials and privacy.** Agent Meter runs installed provider CLIs in a filtered environment without ambient API keys or tokens, never reads macOS Keychain items, and inspects `$CODEX_HOME/auth.json` locally in memory only to verify Codex account identity claims. See [What it reads, stores, and sends](README.md#what-it-reads-stores-and-sends "Data reads, storage paths, and network calls") and [Scope and privacy](docs/provider-data.md#scope-and-privacy "Export privacy contract").
-- **Local storage.** Fresh SQLite databases and account preference files use owner-only permissions (`0600`) without altering existing parent directories or databases. The `usage.json` export directory (`~/.agent-usage`) is enforced to `0700` on each write. See [What it reads, stores, and sends](README.md#what-it-reads-stores-and-sends "Storage paths and permission rules").
+- **Credentials and privacy.** Agent Meter runs provider CLIs in a [filtered environment](docs/provider-data.md#process-environment) without ambient API keys or tokens. It never reads macOS Keychain items. It checks `$CODEX_HOME/auth.json` in memory only to verify Codex account identity.
+- **Local storage.** Agent Meter uses `0600` (owner read and write only) when it creates `usage.sqlite` and each time it writes `accounts.json`. It creates their parent directory with mode `0700`. Existing parent directories and databases keep their permissions.
+- **Usage export.** On each write, Agent Meter sets `~/.agent-usage` to `0700` and atomically replaces `usage.json` with a file set to `0600`. See [export scope and privacy](docs/provider-data.md#scope-and-privacy).
 - **Automatic updates.** `./scripts/install.sh --auto` builds and installs commits from `origin/main` with the local user's privileges. Enable it only for a repository and branch you trust.

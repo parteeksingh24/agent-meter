@@ -186,7 +186,8 @@ Provider registration is explicit rather than plugin-based. Adding a provider re
 5. `Sources/AgentTrayCore/ServiceStatusProvider.swift`: add a public status feed if the vendor publishes one.
 6. `Sources/AgentTrayCore/UsageExport.swift`: keep schema 1 unchanged unless updating the documented export contract.
 7. `Sources/AgentTray/ProviderMarks.swift` and `Sources/AgentTray/ProviderModel.swift`: add the provider mark, optional web usage page URL, and UI display rules.
-8. `Tests/AgentTrayCoreTests/` and `Tests/AgentTrayTests/`: add fixture tests covering normal readings, sign-out, missing CLI, and malformed responses. Never commit real credentials or account data.
+8. In `Sources/AgentTray/DetailView.swift`, check the sign-in button label in `signInName`. Set `signInAccount` to the account name if it differs from the product name, or `nil` otherwise. Set `installGuide` to the vendor's CLI installation page.
+9. In `Tests/AgentTrayCoreTests/` and `Tests/AgentTrayTests/`, add fixture tests covering normal readings, sign-out, missing CLI, and malformed responses. Never commit real credentials or account data.
 
 ## T3 Code as a reference
 

@@ -312,7 +312,11 @@ Before deleting a failed add's folder, Agent Meter never reads a login file's co
 
 Each additional home has its own account source and local source, built as the default's are with the variable set to the home. A Grok home's local history gets its own connection, since the default keeps `grok-local`.
 
-Each tool adds an account through its browser sign-in. `grok login --oauth` clears the folder's login before the browser opens, so a Grok add signs in only to a folder it just made, that is empty, while no other Grok sign-in runs. Every Grok sign-in first asks the folder's agent for billing. It starts only when billing answers `auth_required` with the message for no stored login, "Authentication required to fetch billing data". Billing answers `auth_required` with another message, "Billing data requires auth with grok.com", for a login that isn't xAI's own, such as a company sign-in ([`auth_gate.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/auth_gate.rs#L5-L18), messages in `extensions/billing.rs`). `x.ai/auth/info` can't tell these apart, because an external provider's login names no profile field (`xai-grok-login/src/external_auth.rs`). With any message but the no-login one, including one Agent Meter doesn't know, it starts nothing and keeps that login, and the row says it can't read limits: a sign-in it wrongly holds back costs a terminal command, and one it wrongly starts destroys a login. A login that came back since the last read, such as one from a terminal, is read instead.
+Each tool adds an account through browser sign-in. Because `grok login --oauth` clears the folder's login before opening the browser, Agent Meter adds a Grok account only in a new, empty folder while no other Grok sign-in is running.
+
+Before any Grok sign-in, Agent Meter asks the folder's agent for billing. It starts sign-in only if billing returns `auth_required` with the exact message "Authentication required to fetch billing data". A company login can return the same code with a message that starts with "Billing data requires auth with grok.com" ([`auth_gate.rs`](https://github.com/xai-org/grok-build/blob/2bdd1d6a6369de0e8c68132ea4539e9abd9e14a8/crates/codegen/xai-grok-shell/src/extensions/auth_gate.rs#L5-L18), messages in `extensions/billing.rs`). The `_x.ai/auth/info` response cannot distinguish these cases because an external login sets no profile field (`xai-grok-login/src/external_auth.rs`).
+
+For any other `auth_required` message, even an unknown one, Agent Meter keeps the login and reports that it cannot read limits. Skipping a valid sign-in costs a terminal command. Starting one by mistake erases a login. If a login has returned since the last read, Agent Meter reads it instead.
 
 Once the CLI finishes, the row reads "Checking account…" while the app reads the new account's limits once. A new account that turns out to be one another row already shows stays, with its name and folder, hidden as "Same account as" that row. Claude Code, Codex, and Grok all work this way, and a Grok folder registered with "Use existing folder…" or signed in again later is held hidden the same way. Grok's match comes from the login each read stores, as [Grok source](#grok-source) says. A hidden Grok home is still read, so once it signs in to another account it shows again. Agent Meter never deletes a folder that holds a login.
 
@@ -370,8 +374,6 @@ The same day, a test drove Agent Meter's own sign-in twice against `agy login` 1
 
 On October 14, 2026, Claude Code 2.1.299 was run without a terminal in an empty temporary HOME, with the browser blocked. The Codex port behavior comes from the rust-v0.162.1 source.
 
-> These commands were checked in installed help. They were not run against a real account from the app in this evidence record.
-
 ## Estimated cost
 
 Claude Code and Codex each add an "Estimated cost · This machine" series beside their local token series. Its caption reads "at API rates", and adds "92% priced" while some of the range's tokens have no price.
@@ -380,7 +382,7 @@ It is an API-equivalent value, not your bill. A subscription, a discount, or inc
 
 ### Rates
 
-Each completed response or turn is priced by its model at USD list rates per million tokens:
+Agent Meter prices each completed response or turn at the model's USD list rates per million tokens.
 
 Uncached input, output, cache reads, and cache writes each use their own rate. A cache rate the snapshot omits uses the input rate.
 
@@ -604,7 +606,7 @@ ACP registry data describes an agent's identity, installation, and discovery. It
 
 The Grok collector uses ACP only to reach the Grok CLI's own `_x.ai/billing` and `_x.ai/auth/info` extension methods. Those methods are xAI's, not part of ACP.
 
-Optional session telemetry does not either. In T3, `usage_update.used` and `size` are context-window occupancy and capacity, not consumed subscription tokens.
+Session telemetry does not report account limits. In [T3 Code](architecture.md#t3-code-as-a-reference), `usage_update.used` measures how much of the context window is in use, and `size` gives its capacity. Neither measures subscription usage.
 
 Read usage through each provider's own source. Never start a coding session or send a prompt only to read usage.
 
@@ -652,17 +654,10 @@ When you implement a collector, revalidate its schema, pagination, freshness, an
 
 ## Limits and caveats
 
-Local activity covers retained records on this machine and may be incomplete. Local costs are estimates at API list rates, not your bill. Account allowances stay separate.
-
-Quota history begins when Agent Meter runs. Sampling continues with the panel closed. Failed reads keep the last-good value and its original timestamp. Dotted connections span unsampled time inside one reported quota window. They carry no values and do not mean the agent was idle. The Last window tile appears only when the app recorded the immediately preceding window.
-
-Codex account history uses provider date labels with an unspecified timezone. These dates are not assumed to match local history.
-
-Grok's account scope is the Grok home. Of what the agent says about who is signed in, Agent Meter stores only the one-way login hash. Grok's billing answer can change, since `x.ai/billing` is undocumented.
-
-Antigravity's account scope is `~/.gemini` for the same reason. Its readings are fractions, not whole points.
-
-Claude Code and Codex costs use a bundled models.dev price snapshot. A completed all-unpriced scan clears the day's old estimate. Incomplete all-unpriced scans and pricing-load failures preserve last-good estimates. See [Estimated cost](#estimated-cost) and [Refresh model pricing](development.md#refresh-model-pricing).
+- [Local activity](#local-transcript-scans) covers only records still on this Mac. [Codex account dates](#codex-source) can differ from local dates.
+- [Estimated cost](#estimated-cost) uses API rates for Claude Code and Codex. [Grok](#grok-cost) supplies its own estimate. See [missing prices](#missing-prices-and-revisions) and [how to refresh model pricing](development.md#refresh-model-pricing).
+- [Quota history](#quota-history) starts when Agent Meter runs. Scheduled sampling continues with the panel closed. Failed reads keep the last good value and timestamp. See [gaps in coverage](#1-quota-observations) and [Last window](#last-window).
+- [Grok](#grok-source) and [Antigravity](#antigravity-source) track quota by home folder.
 
 ## Evidence
 

@@ -1,14 +1,13 @@
 # Native theme map
 
-This page maps each original [Graphical](https://graphicalui.com) and Paper design role to its native SwiftUI definition. [`Theme.swift`](../../Sources/AgentTray/Theme.swift) owns the literal theme values. [`Components.swift`](../../Sources/AgentTray/Components.swift) holds the shared controls that consume them.
+This page maps the [original design roles](README.md#design-origin) to SwiftUI. [`Theme.swift`](../../Sources/AgentTray/Theme.swift) defines the values. [`Components.swift`](../../Sources/AgentTray/Components.swift) holds the shared controls that use them.
 
-The [accepted design](accepted-design.md) overrides the original Graphical export. When a native value changes, update this page and `Theme.swift` together.
+The [accepted design](accepted-design.md) takes precedence. When a native value changes, update this page and `Theme.swift` together.
 
 ## Source
 
 - Original Paper explorations ("Approved design" page, read October 7, 2026 at token hash `87c7371a`).
 - Values came from `get_tokens`, `get_jsx`, and `get_computed_styles` on the accent specimens, Customize, Row states, Claude Code Limits and Tokens, and token chart views, in both appearances.
-- [Graphical](https://graphicalui.com) theme **Untitled** and its component assignments (originally imported from Graphical's web export and now translated into `Theme.swift`) filled states that Paper did not draw, such as hover and disabled.
 
 ## How roles resolve
 
@@ -171,7 +170,7 @@ The calendar uses the muted accent ramp below, approved on October 7, 2026 (see 
 
 `accent.calendarSwatch(level)` returns a fill and a per-level foreground for levels one to four. Each fill is `color-mix(in oklch, source (20·n)%, neutral-3)`, precomputed to sRGB. The source is the light `usage-ink-*` role, or the dark fill.
 
-| Accent | Light L1–L4 | Dark L1–L4 |
+| Accent | Light L1 to L4 | Dark L1 to L4 |
 | --- | --- | --- |
 | Neon | `#D0D9C5` `#B1C19C` `#94AA72` `#779346` | `#4E4F37` `#74763F` `#9DA043` `#C7CB43` |
 | Teal | `#C8D9D8` `#A0C2C0` `#77ACA9` `#4C9593` | `#334847` `#376765` `#368785` `#2CA9A6` |

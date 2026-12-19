@@ -1,10 +1,8 @@
 # Accepted design contract
 
-This page records the accepted UI decisions. The original explorations were created in Paper on the "Approved design" page (`p-2-0`).
+This page and [Native theme](native-theme.md) define the UI. See [Design origin](README.md#design-origin) for how the mockups became native controls.
 
-A few accepted states live on the "Chart explorations" page (`p-A-0`) and are named where they apply. Replaced artboards live on the "Superseded" page (`p-B-1`) and are not part of the spec.
-
-> This document and [Native theme](native-theme.md) are the active UI spec for contributors. Paper file references below record the original design explorations (last synced October 9, 2026, at token hash `87c7371a`).
+Paper references use the "Approved design" page (`p-2-0`) unless a section names another page, such as "Chart explorations" (`p-A-0`). The "Superseded" page (`p-B-1`) is historical.
 
 > Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode before those providers were retired. See [Retired providers](../architecture.md#retired-providers).
 
@@ -48,21 +46,18 @@ A pin features that exact provider, account or resource, and metric, even when t
 - When its account is signed out or no longer reports the metric, the featured block shows the provider's recovery state or "Not reporting", and the icon draws its missing state. Opening the featured block shows the same state on that account, never another window.
 - When its account or resource is gone while others remain, the featured block and the detail it opens read "Not reporting", never a remaining account's recovery, and save no other account. The account chips stay: the pin's account comes first, selected, as the dashed "Pinned account · not reporting" chip, then the accounts that remain. Choosing one shows it and saves it as the provider's account, as a chip always does. The pin stays.
 
-## Adaptations from the original Graphical theme
+## Theme details
 
-Agent Meter started from a [Graphical](https://graphicalui.com) theme export (**Untitled**) and adapted these details for native macOS:
-
-- Inter and Geist Mono as the Paper font roles.
 - Visible edges in dark appearance.
 - Display tracking.
 - Compact Select controls and options use the `xs` text role, matching Customize. Their menus reuse the accepted popover shadow.
 - The compact coverage Popover also uses `xs` text and the accepted menu shadow. Tabs use neutral labels in both appearances, with a medium-weight selection and a 2 px underline.
 - A shadow that approximates the system window shadow.
-- These added roles: `usage-ink-neon`, `usage-ink-blue`, `usage-ink-purple`, `usage-fill-teal`, `usage-ink-teal`, and `usage-warning-edge`.
+- Additional color roles include `usage-ink-neon`, `usage-ink-blue`, `usage-ink-purple`, `usage-fill-teal`, `usage-ink-teal`, and `usage-warning-edge`.
 
 Paper's SVG gradient stops use literal values because of a Paper rendering limitation. Define the native values as named tokens.
 
-Bundle Inter and Geist Mono (both SIL OFL 1.1) and register them lazily on first font lookup, so every machine renders the Paper type. System fonts remain the fallback if registration fails. Check proportional text, tabular digits, and the monospaced data roles in the real popover.
+Check proportional text, tabular digits, and monospaced data in the real popover. See [Fonts](native-theme.md#fonts) for bundling, registration, and fallbacks.
 
 ## Native adaptations
 
@@ -120,8 +115,6 @@ Antigravity meters its pools apart from Gemini's lead windows, so on a row its o
 
 ### Used-up rows say what still works
 
-Proposed on the Paper page "Used-up rows, Antigravity, rounding · proposal (Dec 5)" (`p-M-0`), artboard A.
-
 When the lead is used up, the row says when it's back and names what still works, if anything does. A limit with room "resets"; a used-up one is "back". "Reached" leaves the row, because the meter's 0% already says it. `ProviderModel.stillWorks` decides it in one place, the same way for every provider:
 
 - A fresh credit balance above zero, in credits or in money, reads "credits available". OpenAI: "After you hit plan limits, usage draws from your credit balance." xAI pays for usage past Grok's weekly pool from prepaid credit, so a used-up Grok row with a prepaid balance reads the same.
@@ -131,13 +124,21 @@ When the lead is used up, the row says when it's back and names what still works
 
 Only fresh readings count, so a stale lead, balance, or pool never claims room.
 
-The caption falls back longest first and never truncates: "Back Wed · credits available", then "Credits available". The day leads, beside the 0%, so it reads as the limit's return and not when the credits run out. With nothing to fall back on, the row reads "Weekly limit · back Tue", then "Back Tue". Within a day the return reads "back in 14h", and when that is too wide beside what still works, the clock time, "Back 20:55 · credits available", or the day once the reset passes midnight. "Back in 4h 59m · credits available" runs 190 pt, while every clock time with "credits available" or "1 reset available" fits, at 167.6 pt at most. Antigravity's "Back Wed · other models available" is wider than the row's 188 pt column, so its row shows "Other models available". The detail carries the rest: its headroom readout says when Gemini is back, and the pool sections in Limits carry each reset. Claude's "Back Wed · extra usage available" fits with about a point to spare, measured in Inter 12 pt for every weekday. Within a day, "Back in 14h · extra usage available" doesn't. A reset past midnight then reads "Back Wed · extra usage available", and a same-day one reads "Extra usage available", since only 27 clock times fit beside it. Antigravity's tail fits beside "Back Fri" and "Back Sat" only, and beside no clock time. With no reset time, a used-up row reads "Weekly limit".
+The row uses the longest caption that fits without truncating. "Back Wed · credits available" shortens to "Credits available". The day sits beside 0% so it clearly refers to the limit's return. If nothing else works, "Weekly limit · back Tue" shortens to "Back Tue". Without a reset time or another way to keep working, the row reads "Weekly limit".
+
+Within a day, the row tries "back in 14h" first. If the countdown leaves too little room, it tries the clock time for a same-day reset ("Back 20:55 · credits available") or the weekday for a reset after midnight.
+
+The caption column is 188 pt wide.
+
+- **Credits and resets.** "Back in 4h 59m · credits available" takes 190 pt. Every clock time fits beside "credits available" or "1 reset available", at 167.6 pt at most.
+- **Claude Code.** "Back Wed · extra usage available" fits for every weekday in Inter 12 pt, with about a point to spare. "Back in 14h · extra usage available" is too wide. A reset after midnight can use the weekday. Only 27 clock times fit, so a same-day reset usually leaves just "Extra usage available".
+- **Antigravity.** "Other models available" fits beside "Back Fri" and "Back Sat" only, and beside no clock time. "Back Wed · other models available" shortens to "Other models available". The detail's headroom readout says when Gemini is back. Each pool's section in Limits shows its reset.
 
 Under Automatic, the featured header reads "Weekly limit · credits available", then "Credits available". VoiceOver adds ", weekly limit reached, credits available" after the headroom. Limits adds no line of its own: the detail header's usage-page button is where you buy credits or redeem a reset.
 
 ### Antigravity
 
-Proposed on the same page, artboard B. Gemini's windows lead the full-width picker as "Gemini 5-hour" and "Gemini Weekly". Only Gemini's windows carry that prefix.
+Gemini's windows lead the full-width picker as "Gemini 5-hour" and "Gemini Weekly". Only Gemini's windows carry that prefix.
 
 When the Claude and GPT pool has only a weekly window, it joins the picker as "Other models". Hover shows "Claude and GPT weekly limit". VoiceOver reads "Other models, Claude and GPT weekly limit". The Weekly limits rows are "Gemini" and "Claude and GPT". If several other pools appear in the picker, each uses its own name.
 
@@ -147,11 +148,19 @@ An untouched window reads 100% left with "Not started" where the reset would be.
 
 ### Percent left
 
-Proposed on the same page, artboard C. Only a real 0 or 100 reads "0%" or "100%". Under 1% left, but above 0, reads "1%". Over 99% and under 100% reads "99%". Everything else rounds to a whole percent. Antigravity reports fractions such as 0.9963, so plain rounding would say "100% left" after use. The exhausted track and the doze follow `usedPercent >= 100`, so they always agree with "0%". Rows, the featured readout, the menu-bar number, chart tooltips, meters, and VoiceOver all use this rule. Estimates such as "~12%" and Last window keep plain rounding.
+Only a real 0 or 100 reads "0%" or "100%". Under 1% left, but above 0, reads "1%". Over 99% and under 100% reads "99%". Everything else rounds to a whole percent. Antigravity reports fractions such as 0.9963, so plain rounding would say "100% left" after use. The exhausted track and the doze follow `usedPercent >= 100`, so they always agree with "0%". Rows, the featured readout, the menu-bar number, chart tooltips, meters, and VoiceOver all use this rule. Estimates such as "~12%" and Last window keep plain rounding.
 
 ### Missing and failing sources
 
-Failure states beyond "Signed out" have their own copy, such as "CLI not installed", "CLI needs an update", and "Timed out · retrying". The detail draws each in the [account recovery](#placement-and-sign-in-ownership) block, as it draws a sign-out, under the [wording rule](#the-wording-rule). Its heading names only the failure, "Timed out" or "Unavailable", because the sentence under it says "Agent Meter retries on its own." The overview row has no sentence, so it keeps "Timed out · retrying". An on-demand source isn't retried on its own, so it reads "Timed out" or "Unavailable", and the detail says "Refresh to try again." in place of "Agent Meter retries on its own." An unsupported response reads "The provider changed its answer." and then the same retry sentence. "Nothing to read yet" reads "Antigravity reports no limits for this account right now.", with the provider's name, and "No readings yet" reads "They appear after the next refresh." A missing CLI's row says what tracking needs, "Install the CLI to track", and falls back to "CLI not installed", which the detail keeps as its heading. An Antigravity CLI too old for `agy usage` reads "CLI needs an update". The detail gives each its step, as [Missing or outdated CLI](#missing-or-outdated-cli) says. A version or command marked as a code span in detail copy draws in the data face, and interpolated names and paths stay plain text. A command never breaks across lines, so a sentence wraps before `agy login`, not inside it.
+The detail shows failures in the same [account recovery](#placement-and-sign-in-ownership) block as "Signed out". Under the [wording rule](#the-wording-rule), the heading names the failure, such as "Timed out" or "Unavailable". The sentence below says "Agent Meter retries on its own." The overview row has no sentence, so it keeps "Timed out · retrying".
+
+On-demand sources have no automatic retries. The row reads "Timed out" or "Unavailable", and the detail says "Refresh to try again." An invalid response reads "The provider changed its answer." followed by the retry sentence for that source.
+
+Under "Nothing to read yet", the detail names the provider, as in "Antigravity reports no limits for this account right now." Under "No readings yet", it says "They appear after the next refresh."
+
+A missing CLI's row reads "Install the CLI to track" when it fits and "CLI not installed" otherwise. The detail always uses "CLI not installed" as its heading. An Antigravity CLI too old for `agy usage` reads "CLI needs an update". See [Missing or outdated CLI](#missing-or-outdated-cli) for the next step in each case.
+
+A version or command marked as a code span in detail copy uses the data face. Interpolated names and paths stay plain text. Commands stay on one line, so a sentence wraps before `agy login` and keeps the two words together.
 
 A limit with no recorded samples yet reads "History starts when Agent Meter records this limit."
 
@@ -244,33 +253,6 @@ Four small rewards answer a click. They play only from the mouse and change no r
 
 The values are named tokens in [Native theme](native-theme.md#easter-eggs).
 
-## Screen map
-
-| Screen | Paper node | Data shown |
-| --- | --- | --- |
-| Overview, light and dark | `DHX-1`, `DMR-1` | Top favorite plus short provider rows |
-| Codex detail and selected time | `E2B-1`, `E4P-1` | Reported allowance and observed history |
-| Row states | `KS-0` | Loading, unknown, exhausted, stale, disconnected, and empty |
-| Customize | `NJ-0`, `FRX-1` | Appearance, accent, glyph, featured limit, and favorite order |
-| Accent specimens | `39N-0` | Neon, Teal, Blue, and Purple in both appearances |
-| Claude Code Limits, light and dark | `E78-1`, `E9V-1` | Five-hour and weekly limits, conditional model limits and extra usage |
-| Claude Code range specimens | `3SK-0` | Open menu with all four ranges and a seven-day local token chart in both appearances |
-| Claude Code Limits / Tokens / Cost | `ECR-1` | Separate views in light and dark, with quota and daily-token hover specimens |
-| Claude Code Tokens views | `4L0-0` | Daily tokens, a numbered calendar, and a provider donut with hover specimens |
-| Claude Code account recovery | `ERJ-1` | Signed out with local history, waiting for the browser, checking, cancelled, failed, and recovered, in light and dark |
-| Sign in per provider | `F8G-1` (page "Chart explorations", `p-A-0`) | Codex signed out and waiting |
-| Menu-bar icon slot and Automatic rule | `DAO-1` (page "Chart explorations", `p-A-0`) | The shared 18 × 16 slot for every style, and the icon following the top favorite |
-| Overview with Codex accounts | `FVQ-0` (page "Codex profiles · proposal", `p-C-0`) | Each Codex account is its own row, named "Codex" and the account name |
-| Customize with Codex accounts | `G54-0` (`p-C-0`) | The Accounts row ("Codex · 2 of 3 shown ›"), and Open at login above Quit |
-| Accounts | `G7E-0` (`p-C-0`) | Show, rename, and reorder Codex homes, and add one. History: the "Final ·" artboards replace it |
-| Additional accounts, final | "Final · a" to "Final · n", `KJH-0` to `LFV-0` (page `p-P-0`) | The reference for the accounts screen. One group per tool, the waiting row, code entry, a failed add, a missing CLI, the worst case, the row's context menu, each detail's Accounts row, and the "Use existing folder…" menu |
-| Grok browser sign-in | "1", "2", and "4", `LHE-0`, `LKE-0`, `LPU-0` (page `p-Q-0`) | Grok waiting in the browser, checking the new account, and Add off while `GROK_AUTH_PATH` is set. Replaces "Final · f" to "Final · h". "3 · Same account, row kept" (`LN4-0`) is superseded by [Hiding and duplicates](#hiding-and-duplicates) |
-| Binding notes | `3DF-0` | Data contract notes. Not product UI. |
-
-Read the Paper MCP guide before you use its tools. Work from JSX, computed styles, tokens, and assets, then translate the JSX to SwiftUI. The historical theme comparisons and the "Archived placeholder" page are not part of the spec.
-
-The range specimens are static Paper states. The 14-day and 21-day chart states are not drawn.
-
 ## Additional accounts
 
 Claude Code, Codex, and Grok can each track more than one account. The "Final ·" artboards on page `p-P-0` are the reference for the screen, from "Final · a All empty" (`KJH-0`) to "Final · n Use existing folder menu" (`LFV-0`). Paper's numbers are illustrative.
@@ -319,7 +301,13 @@ The switch is the only off state. A click slides it with the shared switch motio
 
 The caption is the plan and the home: "ChatGPT Plus · ~/.codex". A plan the app has no name for reads "ChatGPT". Never an email, an account id, or a token. A signed-out home reads "Signed out · ~/.codex-client" in the error text color, and a registered folder that is gone reads "Folder not found · …", hidden or not. A hidden home isn't collected, so the app doesn't know its sign-in: it shows its home alone. The home truncates in the middle first, since homes differ at their ends. The plan or state truncates at its tail after that.
 
-A shown home that is signed out ends its caption with a "· Sign in" link, in the link-button treatment with `label` text (medium weight) in `neutral-10`, underlined. Only "Signed out" takes the error text color. The separator and the folder stay `neutral-7`. The link runs that home's own browser sign-in, the same one its detail runs. [Grok's browser sign-in](#groks-browser-sign-in) says what Grok's row adds. While another sign-in to the same tool waits, on Codex or Grok, the link keeps its place, disabled, with the tooltip and hint [Waiting and checking](#waiting-and-checking) gives. While the browser sign-in waits, the row is the waiting row ("Final · c", `KLO-0`). Its fill goes, and a 1 pt dashed outline in the missing-data dash (`Calendar.missingOutline`, 3 on and 3 off) draws its edge, with the small radius. The caption reads "Waiting for sign-in…" and the home in `neutral-7`. A bordered "Cancel" takes the switch's place, and the row has no switch and no drag handle. Nothing in the row animates. Once Codex prints its sign-in page, a line under the caption reads "Open sign-in page" and "Copy link", 24 pt apart, underlined. Copy link is the detail's, so it reads "Copied" for two seconds in the width of its longer label.
+A shown home that is signed out ends its caption with a "· Sign in" link. The link uses underlined `label` text in medium weight and `neutral-10`. Only "Signed out" takes the error text color. The separator and folder stay `neutral-7`.
+
+The link starts the same browser sign-in as the home's detail. See [Grok's browser sign-in](#groks-browser-sign-in) for Grok's extra instructions. While another Codex or Grok sign-in waits, the link for that same tool stays in place, disabled, with the tooltip and hint from [Waiting and checking](#waiting-and-checking).
+
+The waiting row ("Final · c", `KLO-0`) has no fill. A 1 pt dashed outline uses the small radius and the missing-data pattern (`Calendar.missingOutline`, 3 on and 3 off). The caption shows "Waiting for sign-in…" and the home in `neutral-7`. A bordered "Cancel" replaces the switch. The drag handle disappears and nothing in the row animates.
+
+Once Codex prints its sign-in page, the row shows two underlined links below the caption, "Open sign-in page" and "Copy link", 24 pt apart. As in the detail, Copy link reads "Copied" for two seconds and keeps the width of the longer label.
 
 Claude Code's waiting row shows the link "Sign in with a code instead" under the caption in place of that line, once the CLI prints its code page. The link opens the code entry in the row ("Final · d", `KNV-0`): the page links, then the code field and "Submit code", then the field's caption 4 pt under it. The entry follows the detail's [code entry](#waiting-and-checking). Codex and Claude Code open your browser themselves, so Agent Meter never opens the page unasked. Cancel keeps its place, so focus on it survives the page arriving. Open's tooltip reads "Opens the sign-in page in your browser." Copy link's reads "Copies the link, for another browser or profile." VoiceOver reads the waiting row as "Account 2, waiting for sign-in". It reads "Open sign-in page for <name>" with the hint "Opens it in your browser", "Copy sign-in link for <name>", and "Cancel sign-in to <name>" with the hint "Finish in your browser". Once the CLI finishes, the caption ends with "· Checking…", disabled, until the next collection reads the account. A sign-in under way shows its actions even before any collection says the home is signed out, as the one "Add account…" starts does. A hidden home never offers a sign-in, because its sign-in is unknown.
 
@@ -385,9 +373,7 @@ A reset sits at the time the provider reported, and a window first opening is no
 
 ### Dotted connections
 
-Inside one window, round dots in the line's ink and width join the readings on either side of a gap. This is the "Connect the gaps" option, approved inline on October 8, 2026, from `agent-meter-quota-continuity-visuals-20261008/comparison.html`.
-
-It replaces Paper's area wash and its gap treatment. The Paper file is unchanged.
+Inside one window, round dots in the line's ink and width join the readings on either side of a gap. This replaces Paper's area wash and gap treatment.
 
 Dots join two readings only when both report the same reset instant and window duration, neither has reached that reset, and no reset was detected between them. A reset, a gap that may cross one, the stretch before the first reading, and the stretch from the last reading to now keep the dotted "no data" floor.
 

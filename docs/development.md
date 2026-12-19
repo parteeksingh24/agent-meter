@@ -4,7 +4,7 @@ Run these commands from the repository root. For installation, see [Install and 
 
 ## Verify the release
 
-Run `./scripts/verify.sh` for the local release check. It runs tests, release packaging, plist validation, and signature verification. It accepts shared SwiftPM build arguments.
+Run `./scripts/verify.sh` for the local release check. It checks whitespace, runs tests, and packages the release build. It verifies the bundle metadata, executable, pricing snapshot, licenses, and code signature, then checks the binary for local build paths. It accepts shared SwiftPM build arguments.
 
 After it passes, check the packaged app by hand:
 
@@ -108,7 +108,14 @@ Render each state of the Additional accounts screen for Claude Code, Codex, and 
 AGENT_TRAY_SCREENSHOTS=/tmp/agent-meter-shots ./scripts/test.sh --filter AccountsScreenshots
 ```
 
-It writes `a-all-empty`, `b-some-exist` in both appearances, `c-claude-pending`, `d-pending-code-entry`, `e-sign-in-failed`, `f-grok-signed-out`, `g-grok-opened`, `i-cli-not-installed`, `k-worst-case`, and the Accounts row of each detail as `m-detail-claude`, `m-detail-codex`, and `m-detail-grok`. The "Open <terminal>" label and its menu arrow follow the terminals installed on your Mac.
+The suite writes dark PNGs and a light version of `b-some-exist`.
+
+| Screen | Filenames without `.png` |
+| --- | --- |
+| Account list | `a-all-empty`, `b-some-exist`, `b-some-exist-light`, `i-cli-not-installed`, `k-worst-case` |
+| Claude Code sign-in | `c-claude-pending`, `d-pending-code-entry`, `e-sign-in-failed` |
+| Grok sign-in | `grok-1-waiting`, `grok-2-checking`, `grok-3-same-account`, `grok-4-add-off`, `grok-5-cancelling` |
+| Accounts row in each detail | `m-detail-claude`, `m-detail-codex`, `m-detail-grok` |
 
 ## Screenshot the sign-in wait
 

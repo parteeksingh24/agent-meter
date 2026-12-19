@@ -2,10 +2,6 @@
 
 > The [accepted design](docs/design/accepted-design.md) and the [provider data contract](docs/provider-data.md) take precedence over this file.
 
-## Register
-
-product
-
 ## Users
 
 Agent Meter is a native macOS utility for developers who use several AI coding agents and want a quick view of quota, estimated cost, recent activity, and provider health without opening each agent.

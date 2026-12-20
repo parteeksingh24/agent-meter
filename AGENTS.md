@@ -11,7 +11,7 @@ Run these from the repository root.
 | Swift code or tests | `./scripts/test.sh --filter <Suite>`, then `./scripts/verify.sh` |
 | UI or layout | Matching screenshot suite (`AGENT_TRAY_SCREENSHOTS=<dir> ./scripts/test.sh --filter <Suite>`) or [live panel probe](docs/development.md#inspect-the-live-panel), then `./scripts/verify.sh` |
 | Docs or agent instructions | `./scripts/check-docs.sh` |
-| Shell scripts | Run `zsh -n <script>` for each changed script (use `bash -n scripts/check-docs.sh` for the docs checker), then `./scripts/verify.sh`. |
+| Shell scripts | `./scripts/verify.sh` (plus `./scripts/check-docs.sh` when editing `scripts/check-docs.sh`) |
 
 The [release check](docs/development.md#verify-the-release) passes arguments to both `swift test` and `swift build`. Omit `--filter` when running `./scripts/verify.sh`.
 

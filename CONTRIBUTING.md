@@ -13,7 +13,7 @@ Run all commands from the repository root:
 | Command | Checks |
 | --- | --- |
 | `./scripts/test.sh` | Offline unit and UI-model tests. Pass `--filter <TestName>` to narrow a run. |
-| `./scripts/check-docs.sh` | Markdown links, heading anchors, script/filter/env-var freshness, plus repository hygiene rules. |
+| `./scripts/check-docs.sh` | Relative links and anchors, script/filter/env-var freshness, and repository hygiene rules. |
 | `./scripts/verify.sh` | Run the full [release check](docs/development.md#verify-the-release) without `--filter`. |
 
 For visual changes, render synthetic screenshot suites into a temporary folder with `AGENT_TRAY_SCREENSHOTS=/tmp/agent-meter-shots ./scripts/test.sh --filter <Suite>`. See [Development](docs/development.md) for the suite list and the live panel probe.

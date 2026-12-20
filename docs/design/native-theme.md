@@ -7,7 +7,7 @@ The [accepted design](accepted-design.md) takes precedence. When a native value 
 ## Source
 
 - Original Paper explorations ("Approved design" page, read October 7, 2026 at token hash `87c7371a`).
-- Values came from `get_tokens`, `get_jsx`, and `get_computed_styles` on the accent specimens, Customize, Row states, Claude Code Limits and Tokens, and token chart views, in both appearances.
+- Values came from Paper's exported tokens, markup, and computed styles for the accent specimens, Customize, Row states, Claude Code Limits and Tokens, and token chart views, in both appearances.
 
 ## How roles resolve
 

@@ -6,7 +6,7 @@ Run these commands from the repository root. For installation, see [Install and 
 
 Run `./scripts/verify.sh` for the local release check. It checks whitespace, shell script syntax (`bash -n` and `zsh -n`), runs tests, and packages the release build. It verifies the bundle metadata, executable, pricing snapshot, licenses, and code signature, then checks the binary for local build paths. It accepts shared SwiftPM build arguments.
 
-In GitHub Actions, the Checks workflow checks committed whitespace on every pull request and runs `./scripts/verify.sh` on `macos-15` for pushes to `main` and non-draft pull requests touching Swift, packaging, `scripts/`, or the `checks.yml` and `release.yml` workflows. The Docs workflow runs `./scripts/check-docs.sh` on `ubuntu-latest` for every pull request and push to `main`. Run `./scripts/verify.sh` and `./scripts/check-docs.sh` locally before opening a PR.
+In GitHub Actions, the Checks workflow checks committed whitespace on every pull request and runs `./scripts/verify.sh` on `macos-15` for pushes to `main` and non-draft pull requests touching Swift, packaging, `scripts/` (other than `scripts/check-docs.sh`), or the `checks.yml` and `release.yml` workflows. The Docs workflow runs `./scripts/check-docs.sh` on `ubuntu-latest` for every pull request and push to `main`. Run `./scripts/verify.sh` and `./scripts/check-docs.sh` locally before opening a PR.
 
 After it passes, check the packaged app by hand:
 

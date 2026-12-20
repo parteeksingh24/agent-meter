@@ -39,7 +39,8 @@ jobs:
             status=0
             git diff --quiet --no-renames "${BASE_SHA}...HEAD" -- \
               Sources Tests Resources Package.swift Package.resolved \
-              scripts .github/workflows/checks.yml .github/workflows/release.yml || status=$?
+              scripts ':(exclude)scripts/check-docs.sh' \
+              .github/workflows/checks.yml .github/workflows/release.yml || status=$?
             case "$status" in
               0) echo "run_macos=false" >> "$GITHUB_OUTPUT" ;;
               1) echo "run_macos=true" >> "$GITHUB_OUTPUT" ;;

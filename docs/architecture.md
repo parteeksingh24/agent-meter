@@ -171,9 +171,7 @@ The runner never starts a conversation itself.
 
 ### Checks
 
-`./scripts/test.sh` runs dependency-aware Swift Testing checks through SwiftPM. Tests cover real pipe pressure, cancellation, process deadlines, account switches, partial updates, SQLite reopening, daily revisions, and missing dates. `./scripts/package.sh` builds and ad-hoc signs the native app.
-
-The GitHub Actions Checks workflow runs committed whitespace checks on every pull request and runs `./scripts/verify.sh` on `macos-15` for pushes to `main` and non-draft pull requests touching Swift, packaging, or the `checks.yml` / `release.yml` workflows. The Docs workflow runs `./scripts/check-docs.sh` on `ubuntu-latest` for every pull request and push to `main`. Use `./scripts/verify.sh` and `./scripts/check-docs.sh` locally before opening a PR.
+`./scripts/test.sh` runs dependency-aware Swift Testing checks through SwiftPM. Tests cover real pipe pressure, cancellation, process deadlines, account switches, partial updates, SQLite reopening, daily revisions, and missing dates. `./scripts/package.sh` builds and ad-hoc signs the native app. See [Verify the release](development.md#verify-the-release) for local release checks and GitHub Actions workflows.
 
 ## Adding a provider
 

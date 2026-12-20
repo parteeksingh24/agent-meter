@@ -5,6 +5,10 @@ project_root="${0:A:h:h}"
 cd "$project_root"
 
 git diff --check
+bash -n "$project_root/scripts/check-docs.sh"
+for script in "$project_root"/scripts/*.sh; do
+  [[ "$script" == "$project_root/scripts/check-docs.sh" ]] || zsh -n "$script"
+done
 ./scripts/test.sh "$@"
 ./scripts/package.sh "$@"
 

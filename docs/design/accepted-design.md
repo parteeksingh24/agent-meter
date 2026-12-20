@@ -2,7 +2,7 @@
 
 This page and [Native theme](native-theme.md) define the UI. See [Design origin](README.md#design-origin) for how the mockups became native controls.
 
-Paper references use the "Approved design" page (`p-2-0`) unless a section names another page, such as "Chart explorations" (`p-A-0`). The "Superseded" page (`p-B-1`) is historical.
+The Paper file is private, so page and artboard IDs below are historical references; this document and [Native theme](native-theme.md) are the active spec. Paper references use the "Approved design" page (`p-2-0`) unless a section names another page, such as "Chart explorations" (`p-A-0`). The "Superseded" page (`p-B-1`) is historical.
 
 > Earlier builds also read Cursor, Devin, Azure AI resources, and OpenCode before those providers were retired. See [Retired providers](../architecture.md#retired-providers).
 

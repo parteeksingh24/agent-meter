@@ -47,7 +47,7 @@ Restore the previous app without changing your data:
 4. To remove history, account settings, backups, cached files, logs, and exports, delete any of these paths that remain:
    - `~/Library/Application Support/io.github.parteeksingh24.AgentMeter`
    - `~/Library/Application Support/AgentMeterInstaller.noindex`
-   - `~/Library/Application Support/Agent Tray` (if you used Agent Tray and want to stop reimport)
+   - `~/Library/Application Support/Agent Tray` (if you used Agent Tray, the earlier name of this app, and want to stop reimport)
    - `~/Library/Caches/io.github.parteeksingh24.AgentMeter`
    - `~/Library/Logs/Agent Meter Updater.log*` (if you enabled automatic updates)
    - `~/.agent-usage/usage.json`

@@ -371,6 +371,18 @@ func dailyReadsMatchExactPeriods() async throws {
     #expect(samples.first?.attemptedAt == epoch)
 }
 
+@Test func defaultReceivedAtUsesAttemptTimestampForRetention() async throws {
+    let db = try UsageDatabase()
+    let binding = try await db.setActiveBinding(connection: connection, scopes: [scopeA])
+    let historical = Date(timeIntervalSince1970: 1_577_836_800) // 2020-01-01 UTC
+    let attempt = try await db.beginAttempt(binding: binding, sourceID: "limits", now: historical)
+    try await db.apply(attempt, updates: [.reported(try reading(time: historical))])
+    let samples = try await db.quotaHistory(try reading().key, from: historical.addingTimeInterval(-60),
+                                            through: historical.addingTimeInterval(60), staleAfter: 900)
+    #expect(samples.count == 1)
+    #expect(samples.first?.attemptedAt == historical)
+}
+
 @Test func emptyDailyBatchesStillValidateCurrencyMetadata() async throws {
     let db = try UsageDatabase()
     let binding = try await db.setActiveBinding(connection: connection, scopes: [scopeA])

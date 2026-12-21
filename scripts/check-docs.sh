@@ -187,14 +187,10 @@ local_home_re = re.compile(
 )
 stale_patterns = (
     ("dead upstream URL", re.compile(r"github\.com/agentuity/agent-tray")),
-    ("private webhook tool reference", re.compile(r"\b(?:request_secret|schedule_task|T3 Connect)\b")),
 )
 public_entry_files = {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"}
 private_design_re = re.compile(r"app\.paper\.design")
 skill_invoke_re = re.compile(r"(?<![A-Za-z0-9_])\$([a-z][a-z0-9-]+)\b")
-repo_skills = {
-    p.parent.name for p in tracked if p.name == "SKILL.md" and ".agents/skills/" in p.relative_to(root).as_posix()
-}
 
 for path in tracked:
     rel = path.relative_to(root).as_posix()
@@ -214,8 +210,7 @@ for path in tracked:
             errors.append(f"{rel}: contains private Paper workspace link")
         for m in skill_invoke_re.finditer(text):
             skill = m.group(1)
-            if skill not in repo_skills:
-                errors.append(f"{rel}: references non-portable skill `${skill}` not in `.agents/skills/`")
+            errors.append(f"{rel}: references non-portable skill `${skill}` in public entry doc")
 
 if errors:
     for err in errors:

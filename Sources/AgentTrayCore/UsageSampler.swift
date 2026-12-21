@@ -270,13 +270,13 @@ public actor UsageSampler {
                                                             sourceID: source.sourceID, replacing: ticket.binding.generation)
                 }
                 try Task.checkCancellation()
-                try await database.apply(ticket, updates: result.updates, daily: result.daily, complete: result.complete)
+                try await database.apply(ticket, updates: result.updates, daily: result.daily, complete: result.complete, receivedAt: now)
                 nextReset = Self.soonestReset(result.updates, after: now)
                 // A reset inside its grace is still unread: the provider may not have opened the new window
                 unreadReset = Self.soonestReset(result.updates, after: now.addingTimeInterval(-Self.resetGrace))
             } else {
                 // Aliases share canonical observations; only the owner performs collection
-                try await database.apply(ticket, updates: [])
+                try await database.apply(ticket, updates: [], receivedAt: now)
             }
             succeeded = true
         } catch is CancellationError {
@@ -294,7 +294,7 @@ public actor UsageSampler {
                                                                        sourceID: source.sourceID, replacing: expected?.generation)
                     try await database.recordFailure(binding: detached, sourceID: source.sourceID, reason: failure, at: now)
                 } else if let attempt {
-                    try await database.apply(attempt, updates: [], failure: failure)
+                    try await database.apply(attempt, updates: [], failure: failure, receivedAt: now)
                 } else {
                     // A transient identity lookup failure cannot erase an already proven identity
                     let binding: ActiveBinding

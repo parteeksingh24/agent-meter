@@ -330,8 +330,9 @@ public actor UsageDatabase {
 
     /// Omitted metrics are unattempted. Only explicit unsupported updates remove a current capability.
     public func apply(_ attempt: CollectionAttempt, updates: [MetricUpdate], daily: [DailyBatch] = [], complete: [String] = [],
-                      failure: SourceFailure? = nil, receivedAt: Date = Date()) throws {
+                      failure: SourceFailure? = nil, receivedAt: Date? = nil) throws {
         try Task.checkCancellation()
+        let receivedAt = receivedAt ?? attempt.startedAt
         guard receivedAt.timeIntervalSince1970.isFinite, attempt.startedAt <= receivedAt.addingTimeInterval(300) else { throw UsageError.invalidValue }
         try storage("apply", mode: .write) { db in
             try Self.checkBinding(db, attempt.binding)

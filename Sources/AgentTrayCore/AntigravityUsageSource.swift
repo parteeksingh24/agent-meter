@@ -1,8 +1,8 @@
 import Foundation
 
-/// Antigravity's plan limits, from the Antigravity CLI's own `agy usage --json` (1.5.22 and later), which reads the account
-/// quota without starting a conversation. The CLI uses its own login; Agent Meter never opens `~/.gemini` or calls
-/// Google itself. Google's Dec 1, 2026 terms permit the unmodified CLI's supported interfaces
+/// Antigravity's plan limits, from the unmodified Antigravity CLI's `agy usage --json` (1.5.22 and later), which reads the
+/// account quota without starting a conversation. The CLI uses its own login; Agent Meter never opens `~/.gemini` or calls
+/// Google itself.
 ///
 /// The answer has two pools, each with a 5-hour and a weekly window. Gemini's windows lead, as an account's windows do.
 /// Every other pool, today Claude and GPT, is a partial limit named after its group
@@ -26,7 +26,7 @@ public struct AntigravityUsageSource: SignInSource {
 
     public init(executable: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment) {
         var runtime = CLIRuntime()
-        // The read can take a few seconds while the CLI starts, so it gets T3 Code's 30 seconds, not the usual 20
+        // The read can take a few seconds while the CLI starts, so give it 30 seconds instead of the usual 20
         runtime.run = {
             try await ProcessRunner.run(executable: $0, arguments: $1, environment: $2, timeout: 30, outputLimitBytes: 2 * 1_024 * 1_024)
         }

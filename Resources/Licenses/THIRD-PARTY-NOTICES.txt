@@ -16,8 +16,7 @@ Google and Antigravity are trademarks of Google LLC.
 Provider names and marks displayed in Agent Meter are used solely to identify
 the supported tools already installed on the user's Mac. Their use does not
 imply affiliation, sponsorship, or endorsement by any trademark owner. Brand
-owners may request changes or removal through the repository's issues or
-security contact.
+owners may request changes or removal through repository issues.
 
 Upstream MIT Notices for SVG Path Data
 --------------------------------------

@@ -70,7 +70,7 @@ Restore the previous app without changing your data:
 
 ## What it reads, stores, and sends
 
-- **Reads.** Your installed CLIs and local session files. Never sends prompts or reads macOS keychain items. For Codex, checks `$CODEX_HOME/auth.json` in memory to verify login identity.
+- **Reads.** Your installed CLIs and local session files. Never sends prompts or reads macOS keychain items. For Codex, reads `$CODEX_HOME/auth.json` in memory to decode local JWT identity claims (account ID, user ID, and email) from `id_token` and `access_token`; never sends, logs, or stores tokens or emails.
 - **Stores.** Usage history in `usage.sqlite` and account names and paths in `accounts.json` under `~/Library/Application Support/io.github.parteeksingh24.AgentMeter/`. Never saves chats, credentials, provider emails, or raw account IDs. See [file permissions](SECURITY.md#scope-and-trust-boundaries).
 - **Network.** Each vendor CLI makes its own account requests. Agent Meter checks public status feeds for OpenAI, Claude, and xAI without credentials (turn off via **Service status** in **Customize**).
 

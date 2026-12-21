@@ -598,3 +598,56 @@ private func settledHeldSampler(start: Date) async throws -> (HeldCollectionSour
     #expect(await states.next()?.storageFailed == false)
     #expect(try await database.snapshots().first?.sources.first?.failure == nil)
 }
+
+private actor MidnightCrossingSource: UsageSource {
+    nonisolated let connection = ProviderConnection(id: "codex-midnight", provider: .codex, title: "Codex")
+    nonisolated let sourceID = "limits"
+    nonisolated let refreshPolicy: RefreshPolicy = .scheduled(every: 300)
+    nonisolated let reportsAllowances = true
+    let nextDay: UsagePeriod
+    let delay: Duration
+
+    init(nextDay: UsagePeriod, delay: Duration) {
+        self.nextDay = nextDay
+        self.delay = delay
+    }
+
+    func resolveIdentity() async throws -> SourceIdentity {
+        SourceIdentity(connection: connection, scopes: [UsageScope(id: "account", kind: .account, label: "Account")])
+    }
+
+    func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection {
+        try await Task.sleep(for: delay)
+        let scope = identity.scopes[0]
+        let key = MetricKey(provider: .codex, scopeID: scope.id, metric: "allowance.window.5h")
+        let reading = MetricReading(key: key, label: "5 hours", value: .allowance(try Allowance(usedPercent: 15)), observedAt: now)
+        let series = SeriesDescriptor(key: SeriesKey(provider: .codex, scopeID: scope.id, metric: .tokens(.providerReported),
+                                                     dataset: "provider-calendar-dates", timeZoneID: "UTC"),
+                                      scope: scope, sourceID: sourceID, title: "Tokens · provider dates")
+        let batch = DailyBatch(series: series, records: [DailyRecord(period: nextDay, value: 42, coverage: .partial)], scanComplete: true)
+        return SourceCollection(updates: [.reported(reading)], daily: [batch])
+    }
+}
+
+@Test func samplerAcceptsNewUTCDayBucketWhenCollectionCrossesMidnight() async throws {
+    let db = try UsageDatabase()
+    // 2020-01-02T00:00:00Z also verifies retention stays anchored to the injected clock
+    let midnight = Date(timeIntervalSince1970: 1_577_923_200)
+    let nextDay = try UsagePeriod(start: midnight, end: midnight.addingTimeInterval(86_400), timeZoneID: "UTC")
+    let source = MidnightCrossingSource(nextDay: nextDay, delay: .milliseconds(100))
+    let sampler = UsageSampler(database: db, sources: [source])
+
+    await sampler.refresh(.user, now: midnight.addingTimeInterval(-0.05))
+    await sampler.waitForIdle()
+
+    let snapshot = try #require(await db.snapshots().first)
+    #expect(snapshot.sources.first?.failure == nil)
+    #expect(snapshot.metrics.first?.visibleReading != nil)
+    let series = try #require(snapshot.series.first)
+    let query = try DailyQuery(from: midnight, through: midnight, timeZoneID: "UTC")
+    #expect(try await db.dailySeries(series, query: query).days.last?.value == .recorded(42, coverage: .partial))
+    let key = try #require(snapshot.metrics.first?.key)
+    let history = try await db.quotaHistory(key, from: midnight.addingTimeInterval(-60),
+                                            through: midnight.addingTimeInterval(60), staleAfter: 900)
+    #expect(history.count == 1)
+}

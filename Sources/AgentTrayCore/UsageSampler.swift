@@ -234,6 +234,7 @@ public actor UsageSampler {
         var failedReason: SourceFailure?
         let clock = ContinuousClock()
         let started = clock.now
+        let receivedAt = { now.addingTimeInterval(Self.seconds(clock.now - started)) }
         var identityTime: Duration?
         var collectTime: Duration?
         var nextReset: Date?
@@ -270,13 +271,13 @@ public actor UsageSampler {
                                                             sourceID: source.sourceID, replacing: ticket.binding.generation)
                 }
                 try Task.checkCancellation()
-                try await database.apply(ticket, updates: result.updates, daily: result.daily, complete: result.complete, receivedAt: now)
+                try await database.apply(ticket, updates: result.updates, daily: result.daily, complete: result.complete, receivedAt: receivedAt())
                 nextReset = Self.soonestReset(result.updates, after: now)
                 // A reset inside its grace is still unread: the provider may not have opened the new window
                 unreadReset = Self.soonestReset(result.updates, after: now.addingTimeInterval(-Self.resetGrace))
             } else {
                 // Aliases share canonical observations; only the owner performs collection
-                try await database.apply(ticket, updates: [], receivedAt: now)
+                try await database.apply(ticket, updates: [], receivedAt: receivedAt())
             }
             succeeded = true
         } catch is CancellationError {
@@ -294,7 +295,7 @@ public actor UsageSampler {
                                                                        sourceID: source.sourceID, replacing: expected?.generation)
                     try await database.recordFailure(binding: detached, sourceID: source.sourceID, reason: failure, at: now)
                 } else if let attempt {
-                    try await database.apply(attempt, updates: [], failure: failure, receivedAt: now)
+                    try await database.apply(attempt, updates: [], failure: failure, receivedAt: receivedAt())
                 } else {
                     // A transient identity lookup failure cannot erase an already proven identity
                     let binding: ActiveBinding
@@ -380,6 +381,11 @@ public actor UsageSampler {
 
     private static func ms(_ duration: Duration) -> Int {
         Int(duration / .milliseconds(1))
+    }
+
+    private static func seconds(_ duration: Duration) -> TimeInterval {
+        let (seconds, attoseconds) = duration.components
+        return max(0, Double(seconds) + Double(attoseconds) / 1e18)
     }
 
     /// Idle ticks do not make the interface reload

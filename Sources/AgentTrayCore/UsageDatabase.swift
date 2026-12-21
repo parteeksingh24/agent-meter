@@ -440,7 +440,7 @@ public actor UsageDatabase {
                 generation=excluded.generation, revision=excluded.revision, payload=excluded.payload
                 """, arguments: [connection.id, attempt.sourceID, attempt.binding.generation.uuidString, attempt.order, try Self.encode(status)])
             // Keep high-frequency observations for 90 days; daily provider history remains intact
-            try db.execute(sql: "DELETE FROM sample WHERE time < ?", arguments: [receivedAt.addingTimeInterval(-90 * 86_400).timeIntervalSince1970])
+            try db.execute(sql: "DELETE FROM sample WHERE time < ?", arguments: [attempt.startedAt.addingTimeInterval(-90 * 86_400).timeIntervalSince1970])
         }
     }
 

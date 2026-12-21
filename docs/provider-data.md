@@ -94,11 +94,11 @@ So a used-up Codex row with a fresh balance above zero says "credits available".
 
 ### Antigravity source
 
-`AntigravityUsageSource` (`antigravity.agy-usage.v1`) runs `agy usage --json` once per collection. Antigravity CLI 1.5.22, released December 2, 2026, added the command. It reads the account quota without starting a conversation. Google's December 1, 2026 terms permit the unmodified CLI's supported interfaces, and Antigravity's developer relations team pointed menu-bar meter authors to this command rather than internal APIs.
+`AntigravityUsageSource` (`antigravity.agy-usage.v1`) runs `agy usage --json` once per collection. Antigravity CLI 1.5.22, released December 2, 2026, added the command to report account quota without starting a conversation. Agent Meter runs the unmodified CLI rather than calling internal APIs.
 
 Agent Meter reads Antigravity only when you ask: at app launch, when you open the panel and the last read is two minutes or more old or a reset it reported has passed, and when you press Refresh. A sign-in you start in the app is a request too, so it reads once when that sign-in finishes or you cancel it. Only a read can tell whether a login landed just before your Cancel. It never reads Antigravity on a timer, on its own after a reset, on wake, or to retry a failure. Each `agy usage` run makes Google refresh the quota live, and a Google collaborator asked third-party tools not to poll the command unattended, since Google publishes no safe interval. See [antigravity-cli#2053](https://github.com/google-antigravity/antigravity-cli/issues/2053). [Source schedules](architecture.md#source-schedules) lists every trigger.
 
-The CLI makes the request with its own login. Agent Meter never reads `~/.gemini` credential files, never calls a Google endpoint, and never searches T3 Code's managed copy under `~/.t3/tools` (though if a managed `agy` appears on your `PATH`, standard `PATH` resolution can select it). Each run, a read or a sign-in, gets the usual child environment plus `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so neither starts an auto-update. A read times out after 30 seconds, as T3 Code's does, and a sign-in after 10 minutes, as every sign-in does.
+The CLI makes the request with its own login. Agent Meter never reads `~/.gemini` credential files, never calls a Google endpoint, and finds `agy` through the [standard executable lookup](#executables-and-retained-environment). Each run, a read or a sign-in, gets the usual child environment plus `AGY_CLI_DISABLE_AUTO_UPDATE=true`, so neither starts an auto-update. A read times out after 30 seconds, and a sign-in after 10 minutes, as every sign-in does.
 
 CLI 1.5.24 answered this shape in a read-only check on December 5, 2026, with `num_turns: 0` and every token count 0. Values here are illustrative:
 
@@ -284,7 +284,7 @@ The [accepted design](design/accepted-design.md#account-recovery) defines the re
 | Grok | Grok | `grok login --oauth` | `grok login --oauth` |
 | Antigravity | Antigravity | `agy login` | `agy login` |
 
-Antigravity CLI 1.5.28 added `agy login`. Google's December 1, 2026 terms permit the unmodified CLI's supported interfaces, and Agent Meter runs the unmodified CLI through its own `login` command. On 1.5.27 the command exits 2 with `Error: unexpected argument "login".` on stderr. The sign-in reads that line, so the detail says signing in needs 1.5.28 or later and to run `agy update` first. Any other failed exit is a sign-in that couldn't finish. The `usage` read still needs only 1.5.22.
+Antigravity CLI 1.5.28 added `agy login`, and Agent Meter runs the unmodified CLI through that command. On 1.5.27 the command exits 2 with `Error: unexpected argument "login".` on stderr. The sign-in reads that line, so the detail says signing in needs 1.5.28 or later and to run `agy update` first. Any other failed exit is a sign-in that couldn't finish. The `usage` read still needs only 1.5.22.
 
 Recovery copy names the command to run yourself only for a provider row or a tool's default home, and only when Agent Meter started with none of that tool's login variables set: its home variable, or one the table below pins unset. A bare command in a shell signs in to the login `HOME` selects, so an additional account's copy, or any account's when Agent Meter started with such a variable, says only what happened and leaves the step to its Try again button.
 
@@ -337,6 +337,7 @@ Antigravity has no additional accounts, so it has one row, and a row never start
 | Claude Code | `CLAUDE_CONFIG_DIR` (and `ANTHROPIC_CONFIG_DIR` for added homes) | The shared search below |
 | Codex | `CODEX_HOME` | The shared search below, then Codex's native binary inside an npm install |
 | Grok | `GROK_HOME` | The shared search below |
+| Antigravity | None (sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`) | The shared search below |
 
 Every CLI is searched for the same way, in this order:
 

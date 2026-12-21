@@ -185,9 +185,7 @@ for md in md_files:
 local_home_re = re.compile(
     r"(?<![A-Za-z0-9_])/(?:Users|home)/(?!(?:you|user|username|runner|example|alice|bob)\b)[A-Za-z0-9._-]+/"
 )
-stale_patterns = (
-    ("dead upstream URL", re.compile(r"github\.com/agentuity/agent-tray")),
-)
+dead_upstream_re = re.compile(r"github\.com/agentuity/agent-tray")
 public_entry_files = {"AGENTS.md", "CLAUDE.md", "CONTRIBUTING.md", "README.md", "SECURITY.md"}
 private_design_re = re.compile(r"app\.paper\.design")
 skill_invoke_re = re.compile(r"(?<![A-Za-z0-9_])\$([a-z][a-z0-9-]+)\b")
@@ -202,15 +200,13 @@ for path in tracked:
     text = path.read_text(encoding="utf-8", errors="ignore")
     if local_home_re.search(text):
         errors.append(f"{rel}: contains hardcoded local home path")
-    for label, pattern in stale_patterns:
-        if pattern.search(text):
-            errors.append(f"{rel}: contains {label}")
+    if dead_upstream_re.search(text):
+        errors.append(f"{rel}: contains dead upstream URL")
     if rel in public_entry_files:
         if private_design_re.search(text):
             errors.append(f"{rel}: contains private Paper workspace link")
         for m in skill_invoke_re.finditer(text):
-            skill = m.group(1)
-            errors.append(f"{rel}: references non-portable skill `${skill}` in public entry doc")
+            errors.append(f"{rel}: references non-portable skill `${m.group(1)}` in public entry doc")
 
 if errors:
     for err in errors:

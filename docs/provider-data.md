@@ -94,7 +94,7 @@ So a used-up Codex row with a fresh balance above zero says "credits available".
 
 ### Antigravity source
 
-`AntigravityUsageSource` (`antigravity.agy-usage.v1`) runs `agy usage --json` once per collection. Antigravity CLI 1.5.22, released December 2, 2026, added the command to report account quota without starting a conversation, using the unmodified CLI rather than internal APIs.
+`AntigravityUsageSource` (`antigravity.agy-usage.v1`) runs `agy usage --json` once per collection. Antigravity CLI 1.5.22, released December 2, 2026, added the command to report account quota without starting a conversation. Agent Meter runs the unmodified CLI rather than calling internal APIs.
 
 Agent Meter reads Antigravity only when you ask: at app launch, when you open the panel and the last read is two minutes or more old or a reset it reported has passed, and when you press Refresh. A sign-in you start in the app is a request too, so it reads once when that sign-in finishes or you cancel it. Only a read can tell whether a login landed just before your Cancel. It never reads Antigravity on a timer, on its own after a reset, on wake, or to retry a failure. Each `agy usage` run makes Google refresh the quota live, and a Google collaborator asked third-party tools not to poll the command unattended, since Google publishes no safe interval. See [antigravity-cli#2053](https://github.com/google-antigravity/antigravity-cli/issues/2053). [Source schedules](architecture.md#source-schedules) lists every trigger.
 
@@ -337,6 +337,7 @@ Antigravity has no additional accounts, so it has one row, and a row never start
 | Claude Code | `CLAUDE_CONFIG_DIR` (and `ANTHROPIC_CONFIG_DIR` for added homes) | The shared search below |
 | Codex | `CODEX_HOME` | The shared search below, then Codex's native binary inside an npm install |
 | Grok | `GROK_HOME` | The shared search below |
+| Antigravity | None (sets `AGY_CLI_DISABLE_AUTO_UPDATE=true`) | The shared search below |
 
 Every CLI is searched for the same way, in this order:
 

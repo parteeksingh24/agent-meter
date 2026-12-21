@@ -371,7 +371,7 @@ func dailyReadsMatchExactPeriods() async throws {
     #expect(samples.first?.attemptedAt == epoch)
 }
 
-@Test func defaultReceivedAtUsesAttemptTimestampForRetention() async throws {
+@Test func sampleRetentionUsesAttemptTimestampRatherThanWallClock() async throws {
     let db = try UsageDatabase()
     let binding = try await db.setActiveBinding(connection: connection, scopes: [scopeA])
     let historical = Date(timeIntervalSince1970: 1_577_836_800) // 2020-01-01 UTC

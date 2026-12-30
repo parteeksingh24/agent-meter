@@ -39,19 +39,7 @@ public final class UsageExportFile: @unchecked Sendable {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         var data = try encoder.encode(export(snapshots, at: now))
         data.append(10)
-        let folder = url.deletingLastPathComponent()
-        let files = FileManager.default
-        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
-        let temporary = folder.appendingPathComponent(".usage-\(UUID().uuidString).json")
-        guard files.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        guard rename(temporary.path, url.path) == 0 else {
-            let code = errno
-            unlink(temporary.path)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
+        try AtomicFile.write(data, to: url, prefix: "usage", enforceDirectoryPermissions: true)
     }
 
     func export(_ snapshots: [ProviderSnapshot], at now: Date) -> Export {

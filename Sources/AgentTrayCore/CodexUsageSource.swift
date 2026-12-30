@@ -270,47 +270,80 @@ struct CodexTranscriptState {
     /// The model of the turn in progress, from its `turn_context`
     var model: String?
     var total = TokenBreakdown()
-    var completed = TokenBreakdown()
+    /// Single cumulative watermark: inherited fork prefix plus all tokens already accounted for by emitted response or
+    /// turn events. Any positive `total.since(accounted)` at `task_complete`/`turn_aborted` becomes a fallback delta
+    var accounted = TokenBreakdown()
     var forkAnchor: Date?
-    var inherited = TokenBreakdown()
+    /// Response IDs already counted in this file, so duplicate lines do not advance `accounted` twice
+    var seenResponseIDs = Set<String>()
 
     mutating func consume(_ data: Data) -> LocalTokenEvent? {
         guard let record = try? CLIUsageSupport.object(data), let payload = record["payload"] as? [String: Any],
               let timestamp = CLIUsageSupport.date(record["timestamp"]) else { return nil }
-        if record["type"] as? String == "session_meta" {
+        let type = record["type"] as? String
+        if type == "session_meta" {
             guard sessionID == nil else { return nil }
             sessionID = CLIUsageSupport.string(payload["id"]) ?? CLIUsageSupport.string(payload["session_id"])
             let source = payload["source"] as? [String: Any]
             if payload["forked_from_id"] is String || source?["subagent"] != nil { forkAnchor = timestamp }
             return nil
         }
-        if record["type"] as? String == "turn_context" {
+        if type == "turn_context" {
             model = CLIUsageSupport.string(payload["model"])
             return nil
         }
+        if type == "token_usage_record",
+           let responseID = CLIUsageSupport.string(payload["response_id"]),
+           let usage = payload["usage"] as? [String: Any],
+           let tokens = Self.breakdown(from: usage) {
+            guard seenResponseIDs.insert(responseID).inserted else { return nil }
+            // Subagent transcripts can embed records from another thread; emit them for global response_id dedup
+            // without advancing this session's cumulative watermark
+            let recordThread = CLIUsageSupport.string(payload["thread_id"])
+            if recordThread == nil || sessionID == nil || recordThread == sessionID {
+                let thread = (payload["thread_token_usage"] as? [String: Any]).flatMap(Self.breakdown(from:))
+                accounted = accounted.adding(tokens).union(thread ?? TokenBreakdown())
+            }
+            let recordModel = CLIUsageSupport.string(payload["model"]) ?? model
+            return LocalTokenEvent(id: UsageScope.identity(["codex-response", responseID]), timestamp: timestamp,
+                                   tokens: tokens, model: recordModel)
+        }
         guard let sessionID else { return nil }
-        if payload["type"] as? String == "token_count",
+        let payloadType = payload["type"] as? String
+        if payloadType == "token_count",
            let info = payload["info"] as? [String: Any], let usage = info["total_token_usage"] as? [String: Any],
-           let input = CLIUsageSupport.integer(usage["input_tokens"]), let output = CLIUsageSupport.integer(usage["output_tokens"]) {
-            // `input_tokens` includes `cached_input_tokens`, and `output_tokens` includes reasoning (Codex 0.160.1
-            // `TokenUsage::non_cached_input`). Both cache counts come from the Responses API's `input_tokens_details`,
-            // so cache writes are inside `input_tokens` too
-            let cached = min(input, CLIUsageSupport.integer(usage["cached_input_tokens"]) ?? 0)
-            let written = min(input - cached, CLIUsageSupport.integer(usage["cache_write_input_tokens"]) ?? 0)
-            guard let running = TokenBreakdown(input: input - cached - written, output: output, cacheRead: cached, cacheWrite: written),
-                  running.total >= total.total else { return nil }
+           let running = Self.breakdown(from: usage), running.total >= total.total {
             total = running
             if let anchor = forkAnchor {
-                if timestamp.timeIntervalSince(anchor) < 1 { inherited = total; completed = total; forkAnchor = timestamp }
-                else { forkAnchor = nil }
+                if timestamp.timeIntervalSince(anchor) < 1 {
+                    accounted = accounted.union(total)
+                    forkAnchor = timestamp
+                } else {
+                    forkAnchor = nil
+                }
             }
             return nil
         }
-        guard payload["type"] as? String == "task_complete", forkAnchor == nil, total.total > completed.total else { return nil }
-        let delta = total.since(completed)
-        completed = total
+        guard payloadType == "task_complete" || payloadType == "turn_aborted" else { return nil }
+        guard forkAnchor == nil, total.total > accounted.total else { return nil }
+        let prior = accounted
+        let delta = total.since(prior)
+        guard delta.total > 0 else { return nil }
+        accounted = accounted.union(total)
         return LocalTokenEvent(id: UsageScope.identity(["codex", sessionID, String(total.total)]), timestamp: timestamp, tokens: delta,
-                               model: model, sessionID: UsageScope.identity(["codex", sessionID]), cumulative: total, baseline: inherited)
+                               model: model, sessionID: UsageScope.identity(["codex", sessionID]), cumulative: total,
+                               baseline: prior)
+    }
+
+    private static func breakdown(from usage: [String: Any]) -> TokenBreakdown? {
+        guard let input = CLIUsageSupport.integer(usage["input_tokens"]),
+              let output = CLIUsageSupport.integer(usage["output_tokens"]) else { return nil }
+        // `input_tokens` includes `cached_input_tokens`, and `output_tokens` includes reasoning (Codex 0.160.1
+        // `TokenUsage::non_cached_input`). Both cache counts come from the Responses API's `input_tokens_details`,
+        // so cache writes are inside `input_tokens` too
+        let cached = min(input, CLIUsageSupport.integer(usage["cached_input_tokens"]) ?? 0)
+        let written = min(input - cached, CLIUsageSupport.integer(usage["cache_write_input_tokens"]) ?? 0)
+        return TokenBreakdown(input: input - cached - written, output: output, cacheRead: cached, cacheWrite: written)
     }
 }
 
@@ -318,17 +351,21 @@ public struct CodexLocalUsageSource: UsageSource {
     public let connection: ProviderConnection
     public let sourceID = "codex.local-transcripts.v1"
     public var refreshPolicy: RefreshPolicy { .scheduled(every: 900) }
+    public var usesModelPricingCatalog: Bool { true }
     let home: URL
     private let timeZoneID: String
     private let configurationSupported: Bool
+    private let pricing: ModelPricingCatalog
     private let cache = LocalTranscriptCache<CodexTranscriptState>()
     var scanBudget = LocalTranscriptReader.passBudget
 
-    public init(environment: [String: String] = ProcessInfo.processInfo.environment, timeZoneID: String = TimeZone.current.identifier) {
+    public init(environment: [String: String] = ProcessInfo.processInfo.environment, timeZoneID: String = TimeZone.current.identifier,
+                pricing: ModelPricingCatalog = .offline) {
         home = CLIUsageSupport.home(environment, key: "CODEX_HOME", folder: ".codex")
         connection = CLIUsageSupport.connection(provider: .codex, home: home, local: true)
         self.timeZoneID = timeZoneID
         configurationSupported = CLIUsageSupport.supportedHome(environment, key: "CODEX_HOME")
+        self.pricing = pricing
     }
 
     public func resolveIdentity() async throws -> SourceIdentity {
@@ -350,14 +387,28 @@ public struct CodexLocalUsageSource: UsageSource {
         let since = try LocalTranscriptReader.window(now: now, timeZoneID: timeZoneID)
         let (cache, budget) = (cache, scanBudget)
         let scan = try await CLIUsageSupport.utilityScan {
-            try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, cache: cache, initial: CodexTranscriptState()) { line, state in
-                guard line.range(of: Data("\"token_count\"".utf8)) != nil || line.range(of: Data("\"task_complete\"".utf8)) != nil ||
-                      line.range(of: Data("\"session_meta\"".utf8)) != nil || line.range(of: Data("\"turn_context\"".utf8)) != nil
-                else { return nil }
-                return state.consume(line)
+            try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, cache: cache, initial: CodexTranscriptState(),
+                                           isRelevant: Self.isRelevant) { line, state in
+                state.consume(line)
             }
         }
-        return SourceCollection(daily: try scan.batches(provider: .codex, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
-                                                        pricedAs: "openai"))
+        return try scan.collection(provider: .codex, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
+                                   pricedAs: "openai", catalog: pricing)
+    }
+
+    /// Fast per-line prefix filter: only session, turn, response-usage, or token/completion event records carry
+    /// accounting; `response_item`, `compacted`, and `event_msg` `item_completed` payloads skip without decoding
+    static func isRelevant(_ prefix: Data) -> Bool {
+        let types = LocalTranscriptReader.jsonLineTypes(in: prefix)
+        guard let type = types.topLevel else { return true }
+        switch type {
+        case "session_meta", "turn_context", "token_usage_record":
+            return true
+        case "event_msg":
+            guard let payloadType = types.payload else { return true }
+            return payloadType == "token_count" || payloadType == "task_complete" || payloadType == "turn_aborted"
+        default:
+            return false
+        }
     }
 }

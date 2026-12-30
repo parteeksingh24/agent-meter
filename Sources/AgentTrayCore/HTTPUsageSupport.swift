@@ -19,6 +19,11 @@ enum BoundedUsageHTTP {
         return configuration
     }
 
+    enum ConditionalResponse: Equatable, Sendable {
+        case notModified(etag: String?)
+        case ok(data: Data, etag: String?)
+    }
+
     static func fetch(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
                       requestTimeout: TimeInterval, resourceTimeout: TimeInterval) async throws -> Data {
         var request = request
@@ -28,8 +33,25 @@ enum BoundedUsageHTTP {
                                configuration: configuration(requestTimeout: requestTimeout, resourceTimeout: resourceTimeout))
     }
 
+    static func fetchConditional(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
+                                 requestTimeout: TimeInterval, resourceTimeout: TimeInterval) async throws -> ConditionalResponse {
+        var request = request
+        request.timeoutInterval = requestTimeout
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        return try await fetchConditional(request, allowedHosts: allowedHosts, maximumResponseBytes: maximumResponseBytes,
+                                          configuration: configuration(requestTimeout: requestTimeout, resourceTimeout: resourceTimeout))
+    }
+
     static func fetch(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
                       configuration: URLSessionConfiguration) async throws -> Data {
+        let response = try await fetchConditional(request, allowedHosts: allowedHosts, maximumResponseBytes: maximumResponseBytes,
+                                                  configuration: configuration)
+        guard case .ok(let data, _) = response else { throw SourceFailure.invalidResponse }
+        return data
+    }
+
+    static func fetchConditional(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
+                                 configuration: URLSessionConfiguration) async throws -> ConditionalResponse {
         guard let url = request.url, maximumResponseBytes > 0 else { throw SourceFailure.invalidResponse }
         try validate(url, allowedHosts: allowedHosts)
         let receiver = BoundedUsageResponse(maximumResponseBytes: maximumResponseBytes)
@@ -37,11 +59,11 @@ enum BoundedUsageHTTP {
         defer { session.invalidateAndCancel() }
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
-            let data = try await withCheckedThrowingContinuation { continuation in
+            let response = try await withCheckedThrowingContinuation { continuation in
                 receiver.start(request, session: session, continuation: continuation)
             }
             try Task.checkCancellation()
-            return data
+            return response
         } onCancel: {
             receiver.cancel()
         }
@@ -53,7 +75,9 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
     private let maximumResponseBytes: Int
     private let lock = NSLock()
     private var data = Data()
-    private var continuation: CheckedContinuation<Data, Error>?
+    private var etag: String?
+    private var statusCode = 0
+    private var continuation: CheckedContinuation<BoundedUsageHTTP.ConditionalResponse, Error>?
     private var task: URLSessionDataTask?
     private var cancelled = false
 
@@ -61,7 +85,7 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
         self.maximumResponseBytes = maximumResponseBytes
     }
 
-    func start(_ request: URLRequest, session: URLSession, continuation: CheckedContinuation<Data, Error>) {
+    func start(_ request: URLRequest, session: URLSession, continuation: CheckedContinuation<BoundedUsageHTTP.ConditionalResponse, Error>) {
         lock.lock()
         if cancelled {
             lock.unlock()
@@ -82,7 +106,7 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
         finish(.failure(CancellationError()))
     }
 
-    private func finish(_ result: Result<Data, Error>) {
+    private func finish(_ result: Result<BoundedUsageHTTP.ConditionalResponse, Error>) {
         lock.lock()
         let continuation = self.continuation
         let task = self.task
@@ -103,7 +127,7 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
         }
         let failure: SourceFailure?
         switch response.statusCode {
-        case 200..<300: failure = nil
+        case 200..<300, 304: failure = nil
         case 401: failure = .signedOut
         case 403: failure = .permissionDenied
         case 300..<400: failure = .invalidResponse
@@ -112,10 +136,14 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
         if let failure {
             finish(.failure(failure))
             completionHandler(.cancel)
-        } else if response.expectedContentLength > maximumResponseBytes {
+        } else if response.statusCode != 304, response.expectedContentLength > maximumResponseBytes {
             finish(.failure(SourceFailure.invalidResponse))
             completionHandler(.cancel)
         } else {
+            lock.lock()
+            statusCode = response.statusCode
+            etag = response.value(forHTTPHeaderField: "ETag")
+            lock.unlock()
             completionHandler(.allow)
         }
     }
@@ -134,7 +162,14 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
         lock.lock()
-        let result: Result<Data, Error> = error.map { .failure(HTTPUsageSupport.failure($0)) } ?? .success(data)
+        let result: Result<BoundedUsageHTTP.ConditionalResponse, Error>
+        if let error {
+            result = .failure(HTTPUsageSupport.failure(error))
+        } else if statusCode == 304 {
+            result = .success(.notModified(etag: etag))
+        } else {
+            result = .success(.ok(data: data, etag: etag))
+        }
         lock.unlock()
         finish(result)
     }

@@ -50,6 +50,7 @@ final class UsageStore: ObservableObject {
     @Published private(set) var snapshots: [ProviderSnapshot] = []
     @Published private(set) var refreshing = false
     @Published private(set) var storageFailed = false
+    @Published private(set) var backfillingSources: Set<String> = []
     @Published private(set) var revision = 0
     @Published private(set) var signIns: [RowID: SignIn] = [:] {
         didSet { reconcileCancelling() }
@@ -100,8 +101,8 @@ final class UsageStore: ObservableObject {
     init(database: UsageDatabase, sources: [any UsageSource], accountPreferences: URL? = nil,
          accountEnvironment: [String: String] = ProcessInfo.processInfo.environment, accountExecutable: URL? = nil,
          accountProviders: [MeterProvider] = MeterProvider.allCases,
-         serviceStatuses: ServiceStatusMonitor = ServiceStatusMonitor(), export: UsageExportFile? = nil,
-         terminalDefaults: UserDefaults = .standard,
+         serviceStatuses: ServiceStatusMonitor = ServiceStatusMonitor(), pricing: ModelPricingCatalog = .offline,
+         export: UsageExportFile? = nil, terminalDefaults: UserDefaults = .standard,
          openURL: @escaping @MainActor (URL) -> Void = UsageStore.openURL) {
         self.database = database
         self.sources = sources
@@ -110,10 +111,18 @@ final class UsageStore: ObservableObject {
         userHome = URL(fileURLWithPath: accountEnvironment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path)
         sharedLogins = AccountProvider.all.compactMapValues { $0.sharedLogin(in: accountEnvironment) }
         launchSelectedLogins = Set(AccountProvider.all.filter { $0.value.selectsLogin(in: accountEnvironment) }.keys)
-        sampler = UsageSampler(database: database, sources: sources, serviceStatuses: serviceStatuses, export: export)
+        sampler = UsageSampler(database: database, sources: sources, serviceStatuses: serviceStatuses, pricing: pricing, export: export)
         accountCatalog = accountPreferences.flatMap { [sampler] in
             try? AccountCatalog(sampler: sampler, preferencesURL: $0, environment: accountEnvironment, executable: accountExecutable,
                                 providers: accountProviders)
+        }
+    }
+
+    func isBackfilling(_ descriptor: SeriesDescriptor) -> Bool {
+        guard !backfillingSources.isEmpty else { return false }
+        return snapshots.contains { snapshot in
+            backfillingSources.contains("\(snapshot.connection.id):\(descriptor.sourceID)")
+                && snapshot.series.contains { $0.key == descriptor.key }
         }
     }
 
@@ -143,6 +152,9 @@ final class UsageStore: ObservableObject {
                 }
                 refreshing = state.refreshing
                 storageFailed = state.storageFailed
+                if backfillingSources != state.backfillingSources {
+                    backfillingSources = state.backfillingSources
+                }
             }
         }
         // The monitor's stream allows one consumer, and this is it

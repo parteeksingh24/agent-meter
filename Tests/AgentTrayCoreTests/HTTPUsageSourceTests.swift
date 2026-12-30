@@ -237,6 +237,18 @@ struct HTTPUsageSourceTests {
         #expect(batches[1].records.map(\.value) == [2.5])
     }
 
+    @Test("Grok restarted prompt IDs with distinct event IDs count independently instead of failing the scan")
+    func grokRestartedPromptIDs() throws {
+        let first = try decode(GrokRecordDTO.self, #"{"timestamp":1791244800,"params":{"sessionId":"s1","_meta":{"agentTimestampMs":1791244800000,"eventId":"evt-1"},"update":{"sessionUpdate":"turn_completed","prompt_id":"t3-xai-prompt-1","usage":{"inputTokens":100,"outputTokens":20,"costUsdTicks":10000000000}}}}"#)
+        let second = try decode(GrokRecordDTO.self, #"{"timestamp":1791246600,"params":{"sessionId":"s1","_meta":{"agentTimestampMs":1791246600000,"eventId":"evt-2"},"update":{"sessionUpdate":"turn_completed","prompt_id":"t3-xai-prompt-1","usage":{"inputTokens":200,"outputTokens":40,"costUsdTicks":20000000000}}}}"#)
+        let a = try #require(try first.completed(fallbackSession: "s1", occurrence: 0))
+        let b = try #require(try second.completed(fallbackSession: "s1", occurrence: 1))
+        let batches = try GrokLocalUsageSource.daily(records: [a, b], scope: account, sourceID: "local", start: now.addingTimeInterval(-30 * 86400), end: now, scanComplete: true)
+        #expect(batches.allSatisfy { $0.scanComplete })
+        #expect(batches[0].records.first?.value == 360)
+        #expect(batches[1].records.first?.value == 3)
+    }
+
     @Test("Grok conflicting resumed turn data cannot replace complete history")
     func grokConflictingRecords() throws {
         let a = try grokRecord(session: "session", prompt: "prompt")
@@ -446,9 +458,11 @@ private func fetchWithResponseGate(_ request: URLRequest, stream: SyntheticHTTPS
     let delegate = SyntheticResponseGate(receiver: receiver, stream: stream)
     let session = URLSession(configuration: syntheticHTTPConfiguration(), delegate: delegate, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
-    return try await withCheckedThrowingContinuation { continuation in
+    let response: BoundedUsageHTTP.ConditionalResponse = try await withCheckedThrowingContinuation { continuation in
         receiver.start(request, session: session, continuation: continuation)
     }
+    guard case .ok(let data, _) = response else { throw SourceFailure.invalidResponse }
+    return data
 }
 
 private final class SyntheticResponseGate: NSObject, URLSessionDataDelegate, @unchecked Sendable {

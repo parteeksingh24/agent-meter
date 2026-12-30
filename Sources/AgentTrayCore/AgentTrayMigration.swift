@@ -18,6 +18,8 @@ public struct AgentMeterStorage {
     }
     public var databaseURL: URL { directory.appendingPathComponent("usage.sqlite") }
     public var accountsURL: URL { directory.appendingPathComponent("accounts.json") }
+    /// Pruned models.dev pricing cache, beside the database so dev builds stay isolated
+    public var modelPricingURL: URL { directory.appendingPathComponent("model-pricing-cache.json") }
     /// Where earlier builds kept the Codex homes. `accounts.json` fills from it once
     public var catalogURL: URL { directory.appendingPathComponent(Self.codexCatalogName) }
     static let codexCatalogName = "codex-instances.json"

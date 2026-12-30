@@ -27,6 +27,24 @@ enum Format {
         return amount.formatted(style.precision(.fractionLength(2)))
     }
 
+    private static let oneCent = Decimal(sign: .plus, exponent: -2, significand: 1)
+
+    /// Estimated cost amount where any positive value under $0.01 reads "<$0.01" rather than rounding to "$0.00" or "$0.01"
+    static func cost(_ amount: Decimal, currency: String) -> String {
+        if amount > 0, amount < oneCent {
+            return "<\(money(oneCent, currency: currency))"
+        }
+        return money(amount, currency: currency)
+    }
+
+    /// Partial-pricing coverage label: "<1% priced" for a positive sliver under 1%, "99% priced" at most when unpriced
+    /// tokens remain. Returns nil at 0% (shown as "unpriced" instead) and at 100%
+    static func pricingCoverage(_ pricing: PricingCoverage?) -> String? {
+        guard let share = pricing?.pricedShare, share > 0, share < 1 else { return nil }
+        if share < 0.01 { return "<1% priced" }
+        return "\(min(99, Int((share * 100).rounded(.down))))% priced"
+    }
+
     /// Credits are never currency
     static func credits(_ amount: Decimal) -> String {
         amount.formatted(.number.precision(.fractionLength(0...2)))
@@ -50,7 +68,7 @@ enum Format {
 
     /// An estimate in the words every estimated cost uses: "$4.10 at API rates"
     static func estimate(_ amount: Decimal, currency: String) -> String {
-        "\(money(amount, currency: currency)) at API rates"
+        "\(cost(amount, currency: currency)) at API rates"
     }
 
     /// A part of a whole, where a real sliver must not round to "0%": "<1%"
@@ -65,7 +83,8 @@ enum Format {
         case .inputTokens: "\(compact(value)) input tokens"
         case .outputTokens: "\(compact(value)) output tokens"
         case .requests: "\(compact(value)) requests"
-        case .actualCost(let currency), .estimatedCost(let currency), .includedCost(let currency): money(value, currency: currency)
+        case .estimatedCost(let currency): cost(value, currency: currency)
+        case .actualCost(let currency), .includedCost(let currency): money(value, currency: currency)
         }
     }
 

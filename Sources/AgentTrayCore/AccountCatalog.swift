@@ -89,7 +89,7 @@ public actor AccountCatalog {
         case .file: return tool.spec.login.onDisk(in: home.url)
         case .status:
             let selection = self.selection(of: home, tool)
-            guard let source = tool.spec.sources(environment, selection, executable, timeZoneID, tool.localConnection(home)).account as? any LoginStatusSource else {
+            guard let source = tool.spec.sources(environment, selection, executable, timeZoneID, tool.localConnection(home), sampler.pricing).account as? any LoginStatusSource else {
                 return true
             }
             return await source.holdsLogin()
@@ -216,7 +216,7 @@ public actor AccountCatalog {
                 guard let entry = entries[id], collectible(entry), enabled(entry) else { continue }
                 if accounts[id] == nil || locals[id] == nil {
                     let selection = self.selection(of: home, tool)
-                    let built = tool.spec.sources(environment, selection, executable, timeZoneID, tool.localConnection(home))
+                    let built = tool.spec.sources(environment, selection, executable, timeZoneID, tool.localConnection(home), sampler.pricing)
                     if accounts[id] == nil { accounts[id] = built.account }
                     if locals[id] == nil { locals[id] = built.local }
                 }

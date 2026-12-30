@@ -10,6 +10,7 @@ struct ChartDay: Identifiable, Equatable {
     let start: Date
     /// Nil for a day after today; it is drawn as empty space and has no hover target
     let value: DayValue?
+    let pricing: PricingCoverage?
     let isToday: Bool
 
     var id: Date { start }
@@ -18,6 +19,10 @@ struct ChartDay: Identifiable, Equatable {
     var amount: Decimal? {
         if case .recorded(let amount, _)? = value { return amount }
         return nil
+    }
+
+    var isUnpriced: Bool {
+        amount == nil && pricing?.isUnpriced == true
     }
 
     var isPartial: Bool {
@@ -36,7 +41,8 @@ struct SeriesReader {
         self.series = series
         labeler = DayLabeler(timeZoneID: series.descriptor.key.timeZoneID)
         days = series.days.enumerated().map { index, day in
-            ChartDay(index: index, start: day.period.start, value: day.value, isToday: day.period.start <= now && now < day.period.end)
+            ChartDay(index: index, start: day.period.start, value: day.value, pricing: day.pricing,
+                     isToday: day.period.start <= now && now < day.period.end)
         }
     }
 
@@ -84,11 +90,35 @@ struct SeriesReader {
         day.isToday ? "Today" : labeler.full(day.start)
     }
 
-    /// "no data" for a missing day, "0 tokens" for a recorded zero
+    /// Primary value line for a tooltip: "$1,234.56", "unpriced", or "no data"
+    func valueLine(_ day: ChartDay) -> String {
+        guard let value = day.amount else { return day.isUnpriced ? "unpriced" : "no data" }
+        return Format.seriesValue(value, metric: metric)
+    }
+
+    /// Optional secondary tooltip line carrying partial-pricing coverage and/or partial-day status
+    func detailLine(_ day: ChartDay) -> String? {
+        let parts = detailParts(day)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Spoken value for VoiceOver and audio-graph data points, joining qualifiers with commas rather than middle dots
     func valueText(_ day: ChartDay) -> String {
-        guard let value = day.amount else { return "no data" }
-        let text = Format.seriesValue(value, metric: metric)
-        return day.isPartial && !isPartialThroughout ? "\(text), partial" : text
+        let primary = valueLine(day)
+        let parts = detailParts(day)
+        return parts.isEmpty ? primary : ([primary] + parts).joined(separator: ", ")
+    }
+
+    private func detailParts(_ day: ChartDay) -> [String] {
+        guard day.amount != nil else { return [] }
+        var parts: [String] = []
+        if case .estimatedCost = metric, let coverage = Format.pricingCoverage(day.pricing) {
+            parts.append(coverage)
+        }
+        if day.isPartial && !isPartialThroughout {
+            parts.append("partial")
+        }
+        return parts
     }
 
     func spoken(_ day: ChartDay) -> String {
@@ -96,8 +126,12 @@ struct SeriesReader {
     }
 
     var summary: String {
-        guard let total = shownTotal else { return "No recorded days" }
-        return "\(Format.seriesValue(total.amount, metric: metric)) over \(total.days) of \(past.count) days with records"
+        let unpricedCount = past.filter(\.isUnpriced).count
+        let unpricedSuffix = unpricedCount > 0 ? ", \(unpricedCount) \(unpricedCount == 1 ? "day" : "days") unpriced" : ""
+        guard let total = shownTotal else {
+            return unpricedCount > 0 ? "No priced days\(unpricedSuffix)" : "No recorded days"
+        }
+        return "\(Format.seriesValue(total.amount, metric: metric)) over \(total.days) of \(past.count) days with records\(unpricedSuffix)"
     }
 
     func axisLabel(_ day: ChartDay) -> String {
@@ -223,7 +257,7 @@ struct DailyUsageChart: View {
                     }
                 }, plot: plot, width: width)
                 if let selected, let x = proxy.position(forX: selected.index) {
-                    ChartTooltip(title: reader.title(selected), value: reader.valueText(selected))
+                    ChartTooltip(title: reader.title(selected), value: reader.valueLine(selected), detail: reader.detailLine(selected))
                         .fixedSize()
                         .modifier(TooltipPlacement(anchorX: plot.minX + x, plot: plot))
                 }

@@ -280,10 +280,11 @@ struct GrokRecordDTO: Decodable {
         let totals = String(decoding: try encoder.encode(usage), as: UTF8.self)
         let fingerprint = UsageScope.identity([String(timestampMs), totals])
         let session = params.sessionId ?? fallbackSession
-        let prompt = update.prompt_id ?? params._meta?.eventId
-        let key = UsageScope.identity([session, prompt ?? "line:\(occurrence)"])
+        // `_meta.eventId` is unique per emitted event; `prompt_id` (e.g. `t3-xai-prompt-1`) can restart across resumes
+        let eventIdentity = CLIUsageSupport.string(params._meta?.eventId) ?? CLIUsageSupport.string(update.prompt_id)
+        let key = UsageScope.identity([session, eventIdentity ?? "line:\(occurrence)"])
         // A fork copies a turn with its timestamp and totals. Without a prompt id, those alone identify the copy
-        let forkKey = UsageScope.identity([prompt ?? "", fingerprint])
+        let forkKey = UsageScope.identity([CLIUsageSupport.string(update.prompt_id) ?? "", fingerprint])
         let tokens: Int64?
         if let input = usage.inputTokens, let output = usage.outputTokens { tokens = try HTTPUsageSupport.sum([input, output]) }
         else { tokens = nil }

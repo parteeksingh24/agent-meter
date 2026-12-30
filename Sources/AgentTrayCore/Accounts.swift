@@ -87,7 +87,7 @@ public struct AccountProvider: Sendable {
     /// One home's sources, given the app's environment, the login that picks the home, and its local connection. The
     /// account source signs in, checks, and collects with that one selection
     let sources: @Sendable (_ environment: [String: String], _ selection: LoginSelection, _ executable: URL?, _ timeZoneID: String,
-                            _ local: ProviderConnection) -> (account: any UsageSource, local: any UsageSource)
+                            _ local: ProviderConnection, _ pricing: ModelPricingCatalog) -> (account: any UsageSource, local: any UsageSource)
 
     public static let all: [MeterProvider: AccountProvider] = [.claude: claude, .codex: codex, .grok: grok]
 
@@ -123,9 +123,10 @@ public struct AccountProvider: Sendable {
     }
 
     /// The home `environment` selects, with its local connection
-    func defaultSources(environment: [String: String], executable: URL?, timeZoneID: String) -> (account: any UsageSource, local: any UsageSource) {
+    func defaultSources(environment: [String: String], executable: URL?, timeZoneID: String,
+                        pricing: ModelPricingCatalog = .offline) -> (account: any UsageSource, local: any UsageSource) {
         let home = CLIUsageSupport.home(environment, key: homeVariable, folder: defaultFolder)
-        return sources(environment, defaultSelection(environment), executable, timeZoneID, localConnection(home: home, isDefault: true))
+        return sources(environment, defaultSelection(environment), executable, timeZoneID, localConnection(home: home, isDefault: true), pricing)
     }
 
     /// The login of the home `environment` selects, which "Add account…" never makes. A home with no valid path selects
@@ -174,18 +175,18 @@ public struct AccountProvider: Sendable {
                                         selectsWhenEmpty: ["CLAUDE_SECURESTORAGE_CONFIG_DIR"],
                                         // Claude Code's Anthropic profiles live in `~/.config/anthropic` for every home
                                         // unless moved, and a sign-in can delete a profile's credential it finds there
-                                        addedHomeStores: ["ANTHROPIC_CONFIG_DIR": "anthropic"]) { environment, selection, executable, timeZoneID, _ in
+                                        addedHomeStores: ["ANTHROPIC_CONFIG_DIR": "anthropic"]) { environment, selection, executable, timeZoneID, _, pricing in
         (ClaudeUsageSource(executable: executable, environment: environment, selection: selection, runtime: CLIRuntime()),
-         ClaudeLocalUsageSource(environment: selection.applied(to: environment), timeZoneID: timeZoneID))
+         ClaudeLocalUsageSource(environment: selection.applied(to: environment), timeZoneID: timeZoneID, pricing: pricing))
     }
 
     static let codex = AccountProvider(provider: .codex, homeVariable: "CODEX_HOME", defaultFolder: ".codex",
                                        addedFolderPrefix: ".codex-", exclusiveSignIn: true, signInClearsLogin: false,
                                        login: .file("auth.json"),
                                        accountSourceID: "codex.account-usage.v1", localSourceID: "codex.local-transcripts.v1",
-                                       defaultLocalConnection: nil, otherSelectors: [], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, timeZoneID, _ in
+                                       defaultLocalConnection: nil, otherSelectors: [], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, timeZoneID, _, pricing in
         (CodexUsageSource(executable: executable, environment: environment, selection: selection, runtime: CLIRuntime()),
-         CodexLocalUsageSource(environment: selection.applied(to: environment), timeZoneID: timeZoneID))
+         CodexLocalUsageSource(environment: selection.applied(to: environment), timeZoneID: timeZoneID, pricing: pricing))
     }
 
     static let grok = AccountProvider(provider: .grok, homeVariable: "GROK_HOME", defaultFolder: ".grok",
@@ -194,7 +195,7 @@ public struct AccountProvider: Sendable {
                                       accountSourceID: "grok.agent-billing.v1", localSourceID: "grok.local.v1",
                                       defaultLocalConnection: GrokLocalUsageSource.defaultConnection,
                                       // grok-build `xai-grok-login/src/storage.rs`
-                                      otherSelectors: ["GROK_AUTH_PATH"], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, _, local in
+                                      otherSelectors: ["GROK_AUTH_PATH"], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, _, local, _ in
         let selected = selection.applied(to: environment)
         return (GrokUsageSource(executable: executable, environment: environment, selection: selection, runtime: CLIRuntime()),
                 GrokLocalUsageSource(connection: local, environment: selected, homeDirectory: CLIUsageSupport.userHome(selected)))
@@ -362,18 +363,7 @@ struct AccountDocument: Codable, Equatable {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(self)
         guard data.count <= 1_024 * 1_024 else { throw AccountCatalogError.invalidPreferences }
-        let folder = url.deletingLastPathComponent()
-        let files = FileManager.default
-        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let temporary = folder.appendingPathComponent(".accounts-\(UUID().uuidString).json")
-        guard files.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        guard rename(temporary.path, url.path) == 0 else {
-            let code = errno
-            unlink(temporary.path)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
+        try AtomicFile.write(data, to: url, prefix: "accounts")
     }
 }
 

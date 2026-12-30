@@ -136,6 +136,7 @@ struct ActivityView: View {
     struct EstimateEvidence: Equatable {
         var amount: Decimal?
         var pricing: PricingCoverage?
+        var hasUnmeasuredRecordedDays: Bool = false
     }
 
     /// Sum of recorded amounts, plus pricing from every day that carries it, including a missing day.
@@ -143,33 +144,33 @@ struct ActivityView: View {
         var amount: Decimal = 0
         var recorded = false
         var pricing: PricingCoverage?
+        var hasUnmeasuredRecordedDays = false
         for day in days {
             if case let .recorded(value, _) = day.value {
                 amount += value
                 recorded = true
+                if day.pricing == nil { hasUnmeasuredRecordedDays = true }
             }
             if let dayPricing = day.pricing {
-                pricing = pricing.map {
-                    PricingCoverage(pricedTokens: $0.pricedTokens + dayPricing.pricedTokens,
-                                    unpricedTokens: $0.unpricedTokens + dayPricing.unpricedTokens)
-                } ?? dayPricing
+                pricing = pricing.map { $0 + dayPricing } ?? dayPricing
             }
         }
-        return EstimateEvidence(amount: recorded ? amount : nil, pricing: pricing)
+        return EstimateEvidence(amount: recorded ? amount : nil, pricing: pricing,
+                                hasUnmeasuredRecordedDays: hasUnmeasuredRecordedDays)
     }
 
     static func estimateKind(amount: Decimal?, tokenAmount: Decimal?, pricing: PricingCoverage?) -> EstimateKind {
         if let amount, amount != 0 { return .amount }
-        if let pricing, pricing.pricedTokens == 0, pricing.unpricedTokens > 0 { return .unpriced }
+        if pricing?.isUnpriced == true { return .unpriced }
         guard amount != nil else { return .missing }
         if let pricing, pricing.pricedTokens > 0 { return .amount }
-        if pricing == nil, (tokenAmount ?? 0) > 0 { return .unpriced }
+        if (tokenAmount ?? 0) > 0 { return pricing == nil ? .unpriced : .missing }
         return .amount
     }
 
-    static func coverageLabel(pricing: PricingCoverage?, kind: EstimateKind) -> String? {
-        guard kind == .amount, let share = pricing?.pricedShare, share < 1 else { return nil }
-        return "\(Int((share * 100).rounded(.down)))% priced"
+    static func coverageLabel(pricing: PricingCoverage?, kind: EstimateKind, hasUnmeasuredRecordedDays: Bool = false) -> String? {
+        guard kind == .amount, !hasUnmeasuredRecordedDays else { return nil }
+        return Format.pricingCoverage(pricing)
     }
 
     /// Tokens beside an estimate only when scope, dataset, and day basis match. A different dataset is not evidence.
@@ -196,7 +197,7 @@ struct ActivityView: View {
         if case .estimatedCost(let currency) = metric {
             switch estimateKind(amount: amount, tokenAmount: tokenAmount, pricing: pricing) {
             case .amount:
-                return ReadoutPresentation(text: Format.money(amount ?? 0, currency: currency), caption: caption, hidden: false)
+                return ReadoutPresentation(text: Format.cost(amount ?? 0, currency: currency), caption: caption, hidden: false)
             case .unpriced:
                 return ReadoutPresentation(text: "unpriced", caption: "", hidden: false)
             case .missing:
@@ -211,8 +212,10 @@ struct ActivityView: View {
         switch metric {
         case .tokens, .inputTokens, .outputTokens, .requests:
             Format.compact(amount)
-        case .estimatedCost(let currency), .actualCost(let currency), .includedCost(let currency):
+        case .estimatedCost(let currency):
             // The caption carries "at API rates" or "estimated". Format.estimate would repeat it in the figure.
+            Format.cost(amount, currency: currency)
+        case .actualCost(let currency), .includedCost(let currency):
             Format.money(amount, currency: currency)
         }
     }
@@ -261,6 +264,20 @@ struct ActivityView: View {
         }
     }
 
+    /// Header caption ordering: scope, active backfill status ("reading older days"), partial pricing coverage, day basis
+    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
+        [scope, backfilling ? "reading older days" : nil, coverage, dayBasis]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    /// VoiceOver text for the range readout, appending "reading older days" while a cold backfill is still running
+    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool) -> String {
+        let base = presentation.caption.isEmpty ? presentation.text : "\(presentation.text) \(presentation.caption)"
+        return backfilling ? "\(base), reading older days" : base
+    }
+
     /// The range total, with the range Select beside it. A miss keeps the line's height.
     /// The figure groups its own words. The Select stays its own control.
     private func readout(_ descriptor: SeriesDescriptor) -> some View {
@@ -269,6 +286,7 @@ struct ActivityView: View {
         let presentation = Self.readoutPresentation(metric: descriptor.key.metric, rateBasis: descriptor.rateBasis,
                                                      loaded: series != nil, amount: evidence?.amount, pricing: evidence?.pricing,
                                                      tokenAmount: tokenAmount(matching: descriptor))
+        let backfilling = store.isBackfilling(descriptor)
         return HStack(alignment: .bottom) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(presentation.text)
@@ -284,7 +302,8 @@ struct ActivityView: View {
                 }
             }
             .opacity(presentation.hidden ? 0 : 1)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling)))
             .accessibilityHidden(presentation.hidden)
             Spacer(minLength: Theme.Spacing.s)
             SelectField(
@@ -302,10 +321,13 @@ struct ActivityView: View {
     }
 
     private func header(_ descriptor: SeriesDescriptor) -> some View {
-        HStack(spacing: Theme.Spacing.xs) {
+        let backfilling = store.isBackfilling(descriptor)
+        return HStack(spacing: Theme.Spacing.xs) {
             if mode == .providers {
                 let heading = Self.historyHeading(mode: mode, descriptor: descriptor, machine: machineSeries)
-                SectionTitle(title: heading.title, caption: heading.caption)
+                let anyBackfilling = ([machineSeries].compactMap { $0 } + peers).contains { store.isBackfilling($0) }
+                let providersCaption = Self.headerCaption(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
+                SectionTitle(title: heading.title, caption: providersCaption)
             } else if unitSeries.count > 1 {
                 let sharedScope = Set(unitSeries.map(\.scopeLabel)).count == 1
                 SelectField(
@@ -313,10 +335,16 @@ struct ActivityView: View {
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption([sharedScope ? descriptor.scopeLabel : nil, descriptor.dayBasis, coverageNote(descriptor)].compactMap { $0 }.joined(separator: " · "))
+                caption(Self.headerCaption(scope: sharedScope ? descriptor.scopeLabel : nil,
+                                           backfilling: backfilling,
+                                           coverage: coverageNote(descriptor),
+                                           dayBasis: descriptor.dayBasis))
             } else {
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: [descriptor.scopeLabel, coverageNote(descriptor)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                             caption: Self.headerCaption(scope: descriptor.scopeLabel,
+                                                         backfilling: backfilling,
+                                                         coverage: coverageNote(descriptor),
+                                                         dayBasis: descriptor.dayBasis))
             }
             Spacer(minLength: 0)
         }
@@ -327,7 +355,8 @@ struct ActivityView: View {
         guard case .estimatedCost = descriptor.key.metric, let series = shown(descriptor) else { return nil }
         let evidence = Self.estimateEvidence(days: series.days)
         let kind = Self.estimateKind(amount: evidence.amount, tokenAmount: tokenAmount(matching: descriptor), pricing: evidence.pricing)
-        return Self.coverageLabel(pricing: evidence.pricing, kind: kind)
+        return Self.coverageLabel(pricing: evidence.pricing, kind: kind,
+                                  hasUnmeasuredRecordedDays: evidence.hasUnmeasuredRecordedDays)
     }
 
     @ViewBuilder

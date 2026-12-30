@@ -445,12 +445,129 @@ struct CLIUsageSourceTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let identity = try await source.resolveIdentity()
         let now = iso("2026-10-07T20:00:00Z")
-        let first = try await source.collect(identity: identity, now: now).daily[0]
+        let firstCollection = try await source.collect(identity: identity, now: now)
+        let first = firstCollection.daily[0]
         #expect(tokenDays(first) == [iso("2026-10-07T00:00:00Z"): 1_200])
         #expect(!first.scanComplete)
-        let second = try await source.collect(identity: identity, now: now).daily[0]
+        #expect(firstCollection.hasMoreBackfill)
+        let secondCollection = try await source.collect(identity: identity, now: now)
+        let second = secondCollection.daily[0]
         #expect(tokenDays(second) == [iso("2026-09-20T00:00:00Z"): 500, iso("2026-10-07T00:00:00Z"): 1_200])
         #expect(second.records.allSatisfy { $0.coverage == .partial })
+        #expect(!secondCollection.hasMoreBackfill)
+    }
+
+    @Test("UsageSampler continues budget-limited local backfill immediately without waiting for the 15-minute poll interval")
+    func samplerContinuesBudgetLimitedBackfill() async throws {
+        let (home, source) = try budgetLimitedCodex()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let db = try UsageDatabase()
+        let sampler = UsageSampler(database: db, sources: [source])
+        let now = iso("2026-10-07T20:00:00Z")
+        await sampler.refresh(.due, now: now)
+        await sampler.waitForIdle()
+        // Pass 1 set hasMoreBackfill, so the next due refresh runs immediately at the same timestamp instead of waiting 900s
+        await sampler.refresh(.due, now: now)
+        await sampler.waitForIdle()
+        let identity = try await source.resolveIdentity()
+        let scope = try #require(identity.scopes.first)
+        let descriptor = SeriesDescriptor(key: SeriesKey(provider: .codex, scopeID: scope.id,
+                                                         metric: .tokens(.inputOutputIncludingCache),
+                                                         dataset: "local-transcripts", timeZoneID: "UTC"),
+                                          scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
+        let query = try DailyQuery(endDay: now, range: .thirty, timeZoneID: "UTC")
+        let series = try await db.dailySeries(descriptor, query: query)
+        let byDay = Dictionary(uniqueKeysWithValues: series.days.compactMap { day -> (Date, Decimal)? in
+            guard case .recorded(let amount, _) = day.value, amount != 0 else { return nil }
+            return (day.period.start, amount)
+        })
+        #expect(byDay == [iso("2026-09-20T00:00:00Z"): 500, iso("2026-10-07T00:00:00Z"): 1_200])
+    }
+
+    @Test("Running UsageSampler automatically drains multi-pass backfill without flipping refreshing true")
+    func samplerLiveBackfillDoesNotBlockRefresh() async throws {
+        let now = Date()
+        let dayAgo = now.addingTimeInterval(-2 * 86_400)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let sessions = home.appendingPathComponent("sessions")
+        let fmt = ISO8601DateFormatter()
+        try writeTranscript(sessions, "older.jsonl", modified: fmt.string(from: dayAgo),
+                            lines: codexRollout("older", turns: [(fmt.string(from: dayAgo), 300, 50), (fmt.string(from: dayAgo.addingTimeInterval(60)), 400, 100)], filler: 25))
+        try writeTranscript(sessions, "today.jsonl", modified: fmt.string(from: now),
+                            lines: codexRollout("today", turns: [(fmt.string(from: now), 1_000, 200)]))
+        var source = CodexLocalUsageSource(environment: ["CODEX_HOME": home.path], timeZoneID: "UTC")
+        source.scanBudget = 65_536
+        let db = try UsageDatabase()
+        let sampler = UsageSampler(database: db, sources: [source],
+                                   serviceStatuses: ServiceStatusMonitor(provider: ServiceStatusProvider { _ in throw URLError(.cancelled) }))
+        let identity = try await source.resolveIdentity()
+        let scope = try #require(identity.scopes.first)
+        let descriptor = SeriesDescriptor(key: SeriesKey(provider: .codex, scopeID: scope.id,
+                                                         metric: .tokens(.inputOutputIncludingCache),
+                                                         dataset: "local-transcripts", timeZoneID: "UTC"),
+                                          scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
+        let expectedKey = "\(source.connection.id):\(source.sourceID)"
+        let updates = sampler.updates
+        let recorder = Task { () -> (sawBackfill: Bool, backfillBlockedRefresh: Bool, endedClean: Bool) in
+            var sawBackfill = false
+            var backfillBlockedRefresh = false
+            var lastBackfilling = false
+            for await state in updates {
+                if state.backfillingSources.contains(expectedKey) {
+                    sawBackfill = true
+                    if state.refreshing { backfillBlockedRefresh = true }
+                }
+                lastBackfilling = !state.backfillingSources.isEmpty
+                if sawBackfill && !lastBackfilling { break }
+            }
+            return (sawBackfill, backfillBlockedRefresh, !lastBackfilling)
+        }
+        await sampler.start()
+        defer { Task { await sampler.stop() } }
+        let query = try DailyQuery(endDay: now, range: .seven, timeZoneID: "UTC")
+        var total: Decimal = 0
+        for _ in 0..<40 {
+            let series = try await db.dailySeries(descriptor, query: query)
+            total = series.recordedTotal?.amount ?? 0
+            if total == 1_700 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await sampler.stop()
+        recorder.cancel()
+        let recorded = await recorder.value
+        #expect(total == 1_700)
+        #expect(recorded.sawBackfill)
+        #expect(!recorded.backfillBlockedRefresh)
+        #expect(recorded.endedClean)
+    }
+
+    @Test("A manual refresh that finishes a pending backfill clears the backfilling state")
+    func manualRefreshClearsPendingBackfill() async throws {
+        actor TwoPassSource: UsageSource {
+            nonisolated let connection = ProviderConnection(id: "codex-local", provider: .codex, title: "Codex")
+            nonisolated let sourceID = "codex.local-transcripts.v1"
+            nonisolated let refreshPolicy: RefreshPolicy = .scheduled(every: 900)
+            private var pass = 0
+            func resolveIdentity() async throws -> SourceIdentity {
+                SourceIdentity(connection: connection, scopes: [UsageScope(id: "host", kind: .machine, label: "This machine")])
+            }
+            func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection {
+                pass += 1
+                return SourceCollection(hasMoreBackfill: pass == 1)
+            }
+        }
+        let source = TwoPassSource()
+        let sampler = UsageSampler(database: try UsageDatabase(), sources: [source])
+        let key = "\(source.connection.id):\(source.sourceID)"
+        var states = sampler.updates.makeAsyncIterator()
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        await sampler.refresh(now: start)
+        await sampler.waitForIdle()
+        #expect(await states.next()?.backfillingSources == [key])
+        await sampler.refresh(.user, now: start.addingTimeInterval(0.1))
+        await sampler.waitForIdle()
+        #expect(await states.next()?.backfillingSources.isEmpty == true)
     }
 
     @Test("Local history records covered quiet days as zero and leaves unread or out-of-window days absent, never zero")

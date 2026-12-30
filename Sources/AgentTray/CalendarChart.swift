@@ -50,7 +50,7 @@ struct CalendarChart: View {
                 if let selected = reader.pastDay(startingAt: selectedDay), let anchor {
                     let frame = geometry[anchor]
                     let width = geometry.size.width
-                    ChartTooltip(title: reader.title(selected), value: reader.valueText(selected))
+                    ChartTooltip(title: reader.title(selected), value: reader.valueLine(selected), detail: reader.detailLine(selected))
                         .alignmentGuide(.leading) { dimensions in
                             -min(max(0, frame.midX - dimensions.width / 2), width - dimensions.width)
                         }
@@ -198,12 +198,18 @@ private struct CalendarScale: View {
                     swatch(accent.calendarSwatch(level).fill)
                 }
                 if peak > 0 {
-                    label(Format.axisValue(Decimal(peak), metric: metric))
+                    label(peakLabel)
                 }
             }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("Scale from zero to \(Format.axisValue(Decimal(peak), metric: metric))" + (showsMissing ? ". Dashed days have no data" : "")))
+        .accessibilityLabel(Text("Scale from zero to \(peakLabel)" + (showsMissing ? ". Dashed days have no data" : "")))
+    }
+
+    private var peakLabel: String {
+        let value = Decimal(peak)
+        if case .estimatedCost(let currency) = metric { return Format.cost(value, currency: currency) }
+        return Format.axisValue(value, metric: metric)
     }
 
     private func label(_ text: String) -> some View {

@@ -34,6 +34,7 @@ struct ProviderModelTests {
 }
 
 @Suite("Detail tabs")
+@MainActor
 struct DetailShapeTests {
     private let account = UsageScope(id: "account", kind: .account, label: "Account")
     private let org = UsageScope(id: "org", kind: .organization, label: "Teams org")
@@ -208,9 +209,27 @@ struct DetailShapeTests {
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: nil) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: nil, pricing: nil) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: nil) == .unpriced)
-        #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: quiet) == .amount)
+        #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: quiet) == .missing)
+        #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: quiet) == .amount)
         #expect(ActivityView.estimateKind(amount: 4, tokenAmount: 20, pricing: mixed) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: explicit) == .unpriced)
+
+        let sliver = PricingCoverage(pricedTokens: 39, unpricedTokens: 10_000)
+        #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount) == "<1% priced")
+        #expect(ActivityView.coverageLabel(pricing: PricingCoverage(pricedTokens: 999, unpricedTokens: 1), kind: .amount) == "99% priced")
+        #expect(ActivityView.coverageLabel(pricing: explicit, kind: .amount) == nil)
+        #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount, hasUnmeasuredRecordedDays: true) == nil)
+        #expect(ActivityView.coverageLabel(pricing: priced, kind: .amount) == nil)
+
+        let subCent = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
+                                                       loaded: true, amount: Decimal(string: "0.009")!, pricing: priced, tokenAmount: 100)
+        #expect(subCent.text == "<$0.01")
+        let oneCent = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
+                                                       loaded: true, amount: Decimal(string: "0.01")!, pricing: priced, tokenAmount: 100)
+        #expect(oneCent.text == "$0.01")
+        let exactZero = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
+                                                         loaded: true, amount: 0, pricing: quiet, tokenAmount: 0)
+        #expect(exactZero.text == "$0.00")
 
         let start = Date(timeIntervalSince1970: 1_700_000_000)
         let quietDay = try UsagePeriod(start: start, end: start.addingTimeInterval(86_400), timeZoneID: "UTC")
@@ -223,6 +242,30 @@ struct DetailShapeTests {
         #expect(evidence.amount == 0)
         #expect(evidence.pricing == explicit)
         #expect(ActivityView.estimateKind(amount: evidence.amount, tokenAmount: 0, pricing: evidence.pricing) == .unpriced)
+
+        let costSeries = DailySeries(
+            descriptor: series(.claude, .estimatedCost(currency: "USD"), scope: machine, dataset: "local-transcripts"),
+            days: [
+                UsageDay(period: quietDay, value: .recorded(Decimal(string: "0.29")!, coverage: .partial), pricing: sliver),
+                UsageDay(period: missingDay, value: .missing, pricing: explicit),
+            ]
+        )
+        let reader = SeriesReader(series: costSeries, now: missingDay.start)
+        #expect(reader.valueLine(reader.days[0]) == "$0.29")
+        #expect(reader.detailLine(reader.days[0]) == "<1% priced")
+        #expect(reader.valueText(reader.days[0]) == "$0.29, <1% priced")
+        #expect(reader.valueLine(reader.days[1]) == "unpriced")
+        #expect(reader.detailLine(reader.days[1]) == nil)
+        #expect(reader.valueText(reader.days[1]) == "unpriced")
+        #expect(reader.summary.contains("1 day unpriced"))
+
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% priced", dayBasis: "UTC days") == "This machine · 92% priced · UTC days")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "UTC days") == "This machine · reading older days · 92% priced · UTC days")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: nil, dayBasis: nil) == "This machine · reading older days")
+        let backfillingReadout = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
+                                                                  loaded: true, amount: Decimal(string: "3363.15")!, pricing: priced, tokenAmount: 100)
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true) == "$3,363.15 at API rates, reading older days")
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: false) == "$3,363.15 at API rates")
 
         let omitted = ActivityView.estimateEvidence(days: [
             UsageDay(period: missingDay, value: .missing, pricing: nil),

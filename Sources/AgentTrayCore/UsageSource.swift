@@ -19,9 +19,13 @@ public struct SourceCollection: Sendable {
     public let plan: Plan?
     /// Who the read found signed in, for a source whose scope can't tell two homes on one account apart
     public let login: String?
+    /// True when a bounded local scan made forward progress and hit its per-pass byte budget, so the sampler should
+    /// schedule another continuation pass after publishing instead of waiting for the full poll interval
+    public let hasMoreBackfill: Bool
     public init(updates: [MetricUpdate] = [], daily: [DailyBatch] = [], complete: [String] = [], plan: Plan? = nil,
-                login: String? = nil) {
+                login: String? = nil, hasMoreBackfill: Bool = false) {
         self.updates = updates; self.daily = daily; self.complete = complete; self.plan = plan; self.login = login
+        self.hasMoreBackfill = hasMoreBackfill
     }
 }
 
@@ -45,6 +49,8 @@ public protocol UsageSource: Sendable {
     var reportsAllowances: Bool { get }
     /// The identity read names the account's plan, so an identity with none means the account has none
     var identityNamesPlan: Bool { get }
+    /// True when the source prices local transcripts from `ModelPricingCatalog` and should re-price on rate updates
+    var usesModelPricingCatalog: Bool { get }
     func resolveIdentity() async throws -> SourceIdentity
     func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection
 }
@@ -59,6 +65,7 @@ public extension UsageSource {
     }
     var reportsAllowances: Bool { false }
     var identityNamesPlan: Bool { false }
+    var usesModelPricingCatalog: Bool { false }
 }
 
 /// A provider CLI's own login command. The CLI owns the login and stores it; Agent Meter reads its output only for the

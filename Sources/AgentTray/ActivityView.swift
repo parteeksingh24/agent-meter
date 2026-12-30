@@ -136,6 +136,7 @@ struct ActivityView: View {
     struct EstimateEvidence: Equatable {
         var amount: Decimal?
         var pricing: PricingCoverage?
+        var hasUnmeasuredRecordedDays: Bool = false
     }
 
     /// Sum of recorded amounts, plus pricing from every day that carries it, including a missing day.
@@ -143,32 +144,32 @@ struct ActivityView: View {
         var amount: Decimal = 0
         var recorded = false
         var pricing: PricingCoverage?
+        var hasUnmeasuredRecordedDays = false
         for day in days {
             if case let .recorded(value, _) = day.value {
                 amount += value
                 recorded = true
+                if day.pricing == nil { hasUnmeasuredRecordedDays = true }
             }
             if let dayPricing = day.pricing {
-                pricing = pricing.map {
-                    PricingCoverage(pricedTokens: $0.pricedTokens + dayPricing.pricedTokens,
-                                    unpricedTokens: $0.unpricedTokens + dayPricing.unpricedTokens)
-                } ?? dayPricing
+                pricing = pricing.map { $0 + dayPricing } ?? dayPricing
             }
         }
-        return EstimateEvidence(amount: recorded ? amount : nil, pricing: pricing)
+        return EstimateEvidence(amount: recorded ? amount : nil, pricing: pricing,
+                                hasUnmeasuredRecordedDays: hasUnmeasuredRecordedDays)
     }
 
     static func estimateKind(amount: Decimal?, tokenAmount: Decimal?, pricing: PricingCoverage?) -> EstimateKind {
         if let amount, amount != 0 { return .amount }
-        if let pricing, pricing.pricedTokens == 0, pricing.unpricedTokens > 0 { return .unpriced }
+        if pricing?.isUnpriced == true { return .unpriced }
         guard amount != nil else { return .missing }
         if let pricing, pricing.pricedTokens > 0 { return .amount }
-        if (tokenAmount ?? 0) > 0 { return .unpriced }
+        if (tokenAmount ?? 0) > 0 { return pricing == nil ? .unpriced : .missing }
         return .amount
     }
 
-    static func coverageLabel(pricing: PricingCoverage?, kind: EstimateKind) -> String? {
-        guard kind == .amount else { return nil }
+    static func coverageLabel(pricing: PricingCoverage?, kind: EstimateKind, hasUnmeasuredRecordedDays: Bool = false) -> String? {
+        guard kind == .amount, !hasUnmeasuredRecordedDays else { return nil }
         return Format.pricingCoverage(pricing)
     }
 
@@ -315,10 +316,10 @@ struct ActivityView: View {
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption([sharedScope ? descriptor.scopeLabel : nil, descriptor.dayBasis, coverageNote(descriptor)].compactMap { $0 }.joined(separator: " · "))
+                caption([sharedScope ? descriptor.scopeLabel : nil, coverageNote(descriptor), descriptor.dayBasis].compactMap { $0 }.joined(separator: " · "))
             } else {
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: [descriptor.scopeLabel, descriptor.dayBasis, coverageNote(descriptor)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                             caption: [descriptor.scopeLabel, coverageNote(descriptor), descriptor.dayBasis].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             }
             Spacer(minLength: 0)
         }
@@ -329,7 +330,8 @@ struct ActivityView: View {
         guard case .estimatedCost = descriptor.key.metric, let series = shown(descriptor) else { return nil }
         let evidence = Self.estimateEvidence(days: series.days)
         let kind = Self.estimateKind(amount: evidence.amount, tokenAmount: tokenAmount(matching: descriptor), pricing: evidence.pricing)
-        return Self.coverageLabel(pricing: evidence.pricing, kind: kind)
+        return Self.coverageLabel(pricing: evidence.pricing, kind: kind,
+                                  hasUnmeasuredRecordedDays: evidence.hasUnmeasuredRecordedDays)
     }
 
     @ViewBuilder

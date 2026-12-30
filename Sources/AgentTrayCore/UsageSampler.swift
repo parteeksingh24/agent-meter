@@ -33,6 +33,7 @@ public actor UsageSampler {
     private struct InFlight {
         let id: UUID
         let task: Task<Void, Never>
+        let isBackfill: Bool
     }
     private var running: [String: InFlight] = [:]
     private var stopping = false
@@ -42,8 +43,11 @@ public actor UsageSampler {
     /// The soonest reset an on-demand source's last read reported. Nothing reads the source then, so the first panel
     /// open after it does, once
     private var unreadResets: [String: Date] = [:]
-    private var membershipDue = Set<String>()
-    private var backfillTasks: [String: Task<Void, Never>] = [:]
+    /// Sources that need another immediate pass once their in-flight run ends (account change or updated pricing)
+    private var pendingRerun = Set<String>()
+    /// Sources continuing a multi-GB local transcript backfill; kept out of `refreshing` so ⌘R stays responsive
+    private var backfillPending = Set<String>()
+    private var backfillWake: Task<Void, Never>?
     private var retiringAccountConnections = Set<String>()
     private var lastPublished: UsageRuntimeState?
     private var lastStorageRevision: Int?
@@ -88,8 +92,9 @@ public actor UsageSampler {
         pricing.setOnRatesUpdated(nil)
         loop?.cancel()
         loop = nil
-        backfillTasks.values.forEach { $0.cancel() }
-        backfillTasks.removeAll()
+        backfillWake?.cancel()
+        backfillWake = nil
+        backfillPending.removeAll()
         let pending = Array(running.values)
         pending.forEach { $0.task.cancel() }
         await serviceStatuses.stop()
@@ -111,8 +116,9 @@ public actor UsageSampler {
             case (.afterWake, .onDemand): false
             }
             guard running[key] == nil, wanted else { continue }
+            let isBackfill = request == .due && backfillPending.remove(key) != nil
             started.append(source.connection.provider.rawValue + "/" + source.sourceID)
-            launch(source, key: key, now: now)
+            launch(source, key: key, now: now, isBackfill: isBackfill)
         }
         if request != .due || !started.isEmpty {
             Self.logger.info("refresh \(String(describing: request), privacy: .public) started=\(started.joined(separator: ","), privacy: .public) inFlight=\(self.running.count - started.count)")
@@ -127,12 +133,11 @@ public actor UsageSampler {
     /// When live pricing refreshes with new rates, local sources re-price immediately from their cached transcript events
     private func repriceLocalSources() async {
         guard !stopping else { return }
-        let pricedSourceIDs: Set<String> = ["claude.local-transcripts.v1", "codex.local-transcripts.v1"]
         var marked = false
-        for source in sources where pricedSourceIDs.contains(source.sourceID) {
+        for source in sources where source.usesModelPricingCatalog {
             let key = Self.key(source)
             nextDue[key] = .distantPast
-            if running[key] != nil { membershipDue.insert(key) }
+            if running[key] != nil { pendingRerun.insert(key) }
             marked = true
         }
         if marked { await refresh(.due) }
@@ -215,14 +220,15 @@ public actor UsageSampler {
             retiringAccountConnections.subtract(retired.retiredConnectionIDs.union(installed))
             for source in removed where !sources.contains(where: { Self.key($0) == Self.key(source) }) {
                 let removedKey = Self.key(source)
-                backfillTasks.removeValue(forKey: removedKey)?.cancel()
+                backfillPending.remove(removedKey)
                 nextDue[removedKey] = nil
                 failures[removedKey] = nil
             }
             for source in sources where owned(source) && retired.affectedRemainingConnectionIDs.contains(source.connection.id) {
-                nextDue[Self.key(source)] = nil
-                failures[Self.key(source)] = nil
-                if running[Self.key(source)] != nil { membershipDue.insert(Self.key(source)) }
+                let key = Self.key(source)
+                nextDue[key] = nil
+                failures[key] = nil
+                if running[key] != nil { pendingRerun.insert(key) }
             }
         } catch {
             // UsageDatabase records and logs storage errors
@@ -240,29 +246,28 @@ public actor UsageSampler {
         return first.selection == second.selection
     }
 
-    private func launch(_ source: any UsageSource, key: String, now: Date) {
-        backfillTasks.removeValue(forKey: key)?.cancel()
+    private func launch(_ source: any UsageSource, key: String, now: Date, isBackfill: Bool = false) {
         let id = UUID()
         lastLaunched[key] = now
         let task = Task { [weak self] in
             guard let self else { return }
             await self.sample(source, key: key, id: id, now: now)
         }
-        running[key] = InFlight(id: id, task: task)
+        running[key] = InFlight(id: id, task: task, isBackfill: isBackfill)
     }
 
-    private var isIdle: Bool { running.isEmpty && backfillTasks.isEmpty && !stopping }
+    private var isIdle: Bool { running.isEmpty && backfillWake == nil && !stopping }
 
-    private func scheduleBackfill(for key: String) {
-        backfillTasks[key]?.cancel()
-        backfillTasks[key] = Task { [weak self] in
+    private func scheduleBackfillWake() {
+        guard backfillWake == nil else { return }
+        backfillWake = Task { [weak self] in
             do { try await Task.sleep(for: Self.backfillPause) } catch { return }
-            await self?.runBackfill(for: key)
+            await self?.runBackfillWake()
         }
     }
 
-    private func runBackfill(for key: String) async {
-        backfillTasks.removeValue(forKey: key)
+    private func runBackfillWake() async {
+        backfillWake = nil
         guard !stopping, !Task.isCancelled else { return }
         await refresh(.due)
     }
@@ -369,26 +374,33 @@ public actor UsageSampler {
         running[key] = nil
         if succeeded { failures[key] = 0 }
         else if !Task.isCancelled, !superseded { failures[key, default: 0] += 1 }
-        let dueAfterMembershipChange = membershipDue.remove(key) != nil
+        let rerunNow = pendingRerun.remove(key) != nil
         let continueBackfill = succeeded && hasMoreBackfill
         switch source.refreshPolicy {
         case .scheduled(let interval):
             let regular = now.addingTimeInterval(Self.wait(afterFailures: failures[key, default: 0], interval: interval))
             // A window that resets before the next regular read gets its fresh numbers just after the reset instead
             let afterReset = nextReset.map { $0.addingTimeInterval(Self.resetGrace) }
-            nextDue[key] = (dueAfterMembershipChange || continueBackfill) ? .distantPast : (superseded ? now : min(regular, afterReset ?? regular))
+            if rerunNow || continueBackfill {
+                nextDue[key] = .distantPast
+            } else if superseded {
+                nextDue[key] = now
+            } else {
+                nextDue[key] = min(regular, afterReset ?? regular)
+            }
         case .onDemand:
             // Whatever the outcome, the next read waits for the user. A read past a reset's grace spends that reset
             nextDue[key] = .distantFuture
             unreadResets[key] = unreadReset
         }
-        if dueAfterMembershipChange, !stopping, !Task.isCancelled {
+        if continueBackfill { backfillPending.insert(key) }
+        if rerunNow, !stopping, !Task.isCancelled {
             await refresh(.due)
             return
         }
         await publish()
         if continueBackfill, loop != nil, !stopping, !Task.isCancelled {
-            scheduleBackfill(for: key)
+            scheduleBackfillWake()
         }
     }
 
@@ -448,7 +460,9 @@ public actor UsageSampler {
             snapshots = lastPublished?.snapshots ?? []
         }
         let storage = await database.storageStatus
-        let state = UsageRuntimeState(snapshots: snapshots, refreshing: !running.isEmpty, storageFailed: storage.failed)
+        let state = UsageRuntimeState(snapshots: snapshots,
+                                      refreshing: running.values.contains { !$0.isBackfill },
+                                      storageFailed: storage.failed)
         // Chart queries can fail and recover between sampler publications
         guard state != lastPublished || storage.revision != lastStorageRevision else { return }
         lastPublished = state

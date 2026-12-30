@@ -332,6 +332,7 @@ public struct ClaudeLocalUsageSource: UsageSource {
     public let connection: ProviderConnection
     public let sourceID = "claude.local-transcripts.v1"
     public var refreshPolicy: RefreshPolicy { .scheduled(every: 900) }
+    public var usesModelPricingCatalog: Bool { true }
     private let home: URL
     private let timeZoneID: String
     private let configurationSupported: Bool
@@ -362,19 +363,17 @@ public struct ClaudeLocalUsageSource: UsageSource {
         let (cache, budget) = (cache, scanBudget)
         let scan = try await CLIUsageSupport.utilityScan {
             try LocalTranscriptReader.scan(roots: [root], since: since, budget: budget, cache: cache, initial: (),
-                                           couldCarryUsage: Self.couldCarryUsage) { line, _ in
+                                           isRelevant: Self.isRelevant) { line, _ in
                 line.range(of: Self.usageNeedle) != nil ? Self.event(line) : nil
             }
         }
-        return SourceCollection(daily: try scan.batches(provider: .claude, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
-                                                        pricedAs: "anthropic", pricing: pricing.current) { models in
-            pricing.noteUnpricedModels(models, now: now)
-        }, hasMoreBackfill: scan.budgetExhausted)
+        return try scan.collection(provider: .claude, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
+                                   pricedAs: "anthropic", catalog: pricing)
     }
 
-    /// Oversized Claude lines in practice are `api-request-blob` and `user` payloads carrying images or file dumps.
-    /// Only an oversized `assistant` line (or an unrecognized prefix) can drop usage data
-    static func couldCarryUsage(_ prefix: Data) -> Bool {
+    /// Fast per-line prefix filter: only `assistant` records (or lines whose `"type"` appears past the 4 KiB prefix)
+    /// can carry usage data; `user`, `progress`, and `api-request-blob` lines skip without decoding
+    static func isRelevant(_ prefix: Data) -> Bool {
         guard let type = LocalTranscriptReader.jsonLineTypes(in: prefix).topLevel else { return true }
         return type == "assistant"
     }

@@ -484,6 +484,43 @@ struct CLIUsageSourceTests {
         #expect(byDay == [iso("2026-09-20T00:00:00Z"): 500, iso("2026-10-07T00:00:00Z"): 1_200])
     }
 
+    @Test("Running UsageSampler automatically drains multi-pass backfill without flipping refreshing true")
+    func samplerLiveBackfillDoesNotBlockRefresh() async throws {
+        let now = Date()
+        let dayAgo = now.addingTimeInterval(-2 * 86_400)
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let sessions = home.appendingPathComponent("sessions")
+        let fmt = ISO8601DateFormatter()
+        try writeTranscript(sessions, "older.jsonl", modified: fmt.string(from: dayAgo),
+                            lines: codexRollout("older", turns: [(fmt.string(from: dayAgo), 300, 50), (fmt.string(from: dayAgo.addingTimeInterval(60)), 400, 100)], filler: 25))
+        try writeTranscript(sessions, "today.jsonl", modified: fmt.string(from: now),
+                            lines: codexRollout("today", turns: [(fmt.string(from: now), 1_000, 200)]))
+        var source = CodexLocalUsageSource(environment: ["CODEX_HOME": home.path], timeZoneID: "UTC")
+        source.scanBudget = 65_536
+        let db = try UsageDatabase()
+        let sampler = UsageSampler(database: db, sources: [source],
+                                   serviceStatuses: ServiceStatusMonitor(provider: ServiceStatusProvider { _ in throw URLError(.cancelled) }))
+        let identity = try await source.resolveIdentity()
+        let scope = try #require(identity.scopes.first)
+        let descriptor = SeriesDescriptor(key: SeriesKey(provider: .codex, scopeID: scope.id,
+                                                         metric: .tokens(.inputOutputIncludingCache),
+                                                         dataset: "local-transcripts", timeZoneID: "UTC"),
+                                          scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
+        await sampler.start()
+        defer { Task { await sampler.stop() } }
+        let query = try DailyQuery(endDay: now, range: .seven, timeZoneID: "UTC")
+        var total: Decimal = 0
+        for _ in 0..<40 {
+            let series = try await db.dailySeries(descriptor, query: query)
+            total = series.recordedTotal?.amount ?? 0
+            if total == 1_700 { break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        await sampler.stop()
+        #expect(total == 1_700)
+    }
+
     @Test("Local history records covered quiet days as zero and leaves unread or out-of-window days absent, never zero")
     func localQuietDaysAreZeroOnlyWhenCovered() async throws {
         let (home, source) = try budgetLimitedCodex()

@@ -44,23 +44,17 @@ enum BoundedUsageHTTP {
 
     static func fetch(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
                       configuration: URLSessionConfiguration) async throws -> Data {
-        let response = try await perform(request, allowedHosts: allowedHosts, maximumResponseBytes: maximumResponseBytes,
-                                         allowNotModified: false, configuration: configuration)
+        let response = try await fetchConditional(request, allowedHosts: allowedHosts, maximumResponseBytes: maximumResponseBytes,
+                                                  configuration: configuration)
         guard case .ok(let data, _) = response else { throw SourceFailure.invalidResponse }
         return data
     }
 
     static func fetchConditional(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
                                  configuration: URLSessionConfiguration) async throws -> ConditionalResponse {
-        try await perform(request, allowedHosts: allowedHosts, maximumResponseBytes: maximumResponseBytes,
-                          allowNotModified: true, configuration: configuration)
-    }
-
-    private static func perform(_ request: URLRequest, allowedHosts: Set<String>, maximumResponseBytes: Int,
-                                allowNotModified: Bool, configuration: URLSessionConfiguration) async throws -> ConditionalResponse {
         guard let url = request.url, maximumResponseBytes > 0 else { throw SourceFailure.invalidResponse }
         try validate(url, allowedHosts: allowedHosts)
-        let receiver = BoundedUsageResponse(maximumResponseBytes: maximumResponseBytes, allowNotModified: allowNotModified)
+        let receiver = BoundedUsageResponse(maximumResponseBytes: maximumResponseBytes)
         let session = URLSession(configuration: configuration, delegate: receiver, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         return try await withTaskCancellationHandler {
@@ -79,7 +73,6 @@ enum BoundedUsageHTTP {
 // Cancellation races delegate callbacks, so all request state shares one lock
 final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let maximumResponseBytes: Int
-    private let allowNotModified: Bool
     private let lock = NSLock()
     private var data = Data()
     private var etag: String?
@@ -88,9 +81,8 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
     private var task: URLSessionDataTask?
     private var cancelled = false
 
-    init(maximumResponseBytes: Int, allowNotModified: Bool = false) {
+    init(maximumResponseBytes: Int) {
         self.maximumResponseBytes = maximumResponseBytes
-        self.allowNotModified = allowNotModified
     }
 
     func start(_ request: URLRequest, session: URLSession, continuation: CheckedContinuation<BoundedUsageHTTP.ConditionalResponse, Error>) {
@@ -135,8 +127,7 @@ final class BoundedUsageResponse: NSObject, URLSessionDataDelegate, @unchecked S
         }
         let failure: SourceFailure?
         switch response.statusCode {
-        case 200..<300: failure = nil
-        case 304 where allowNotModified: failure = nil
+        case 200..<300, 304: failure = nil
         case 401: failure = .signedOut
         case 403: failure = .permissionDenied
         case 300..<400: failure = .invalidResponse

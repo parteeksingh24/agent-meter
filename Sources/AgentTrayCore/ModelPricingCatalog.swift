@@ -1,4 +1,3 @@
-import Darwin
 import Foundation
 import os
 
@@ -26,7 +25,9 @@ public final class ModelPricingCatalog: @unchecked Sendable {
 
     private static let logger = Logger(subsystem: AgentMeterStorage.bundleIdentifier, category: "pricing")
 
-    public static let offline = ModelPricingCatalog(bundled: .bundled, cacheURL: nil, fetcher: nil)
+    public static var offline: ModelPricingCatalog {
+        ModelPricingCatalog(bundled: .bundled, cacheURL: nil, fetcher: nil)
+    }
 
     public static func live(cacheURL: URL) -> ModelPricingCatalog {
         ModelPricingCatalog(bundled: .bundled, cacheURL: cacheURL) { request in
@@ -68,10 +69,6 @@ public final class ModelPricingCatalog: @unchecked Sendable {
 
     var current: ModelPricing {
         lock.withLock { active }
-    }
-
-    var isLive: Bool {
-        lock.withLock { fetcher != nil && enabled }
     }
 
     /// Disables or re-enables remote refreshes. Off cancels any refresh in flight while preserving loaded rates
@@ -149,7 +146,7 @@ public final class ModelPricingCatalog: @unchecked Sendable {
         switch reason {
         case .scheduled:
             // After a failed attempt, wait at least the unpriced cooldown before retrying automatically
-            if let lastAttemptAt, lastCheckedAt == nil || lastAttemptAt > lastCheckedAt! {
+            if let lastAttemptAt, lastAttemptAt > (lastCheckedAt ?? .distantPast) {
                 return now.timeIntervalSince(lastAttemptAt) >= Self.unpricedCooldown
             }
             cooldown = Self.scheduledTTL
@@ -167,7 +164,7 @@ public final class ModelPricingCatalog: @unchecked Sendable {
 
     private func performRefresh(fetcher: Fetcher, previousETag: String?, checkedModels: Set<String>, now: Date) async -> Bool {
         defer { lock.withLock { inFlight = nil } }
-        var request = URLRequest(url: Self.endpoint, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        var request = URLRequest(url: Self.endpoint)
         request.setValue("AgentMeter/1.0", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let previousETag, !previousETag.isEmpty {
@@ -229,15 +226,8 @@ public final class ModelPricingCatalog: @unchecked Sendable {
         let object = pricing.prunedSnapshotObject(fetched: pricing.fetched, etag: etag, bundledCommit: bundled.commit, checkedAt: checkedAt)
         guard let data = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]),
               data.count <= 2 * 1_024 * 1_024 else { return }
-        let folder = cacheURL.deletingLastPathComponent()
-        let files = FileManager.default
         do {
-            try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            let temporary = folder.appendingPathComponent(".model-pricing-\(UUID().uuidString).json")
-            guard files.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
-            if rename(temporary.path, cacheURL.path) != 0 {
-                unlink(temporary.path)
-            }
+            try AtomicFile.write(data, to: cacheURL, prefix: "model-pricing")
         } catch {
             Self.logger.error("Model pricing cache write failed")
         }
@@ -259,18 +249,14 @@ public final class ModelPricingCatalog: @unchecked Sendable {
         if bundled.isAvailable, let bundledCommit = bundled.commit, root["bundledCommit"] as? String != bundledCommit {
             return nil
         }
-        if bundled.isAvailable, let bundledDate = bundled.fetched, let cachedDate = pricing.fetched, cachedDate < bundledDate {
-            return nil
-        }
         let checkedAt = CLIUsageSupport.number(root["checkedAt"]).map(Date.init(timeIntervalSince1970:))
         return CachedPricing(pricing: pricing, etag: root["etag"] as? String, checkedAt: checkedAt)
     }
 
     private static func utcDateString(_ date: Date) -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let parts = calendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
     }
 }

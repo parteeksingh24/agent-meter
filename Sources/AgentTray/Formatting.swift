@@ -27,19 +27,21 @@ enum Format {
         return amount.formatted(style.precision(.fractionLength(2)))
     }
 
+    private static let oneCent = Decimal(sign: .plus, exponent: -2, significand: 1)
+
     /// Estimated cost amount where any positive value under $0.01 reads "<$0.01" rather than rounding to "$0.00" or "$0.01"
     static func cost(_ amount: Decimal, currency: String) -> String {
-        let cent = Decimal(string: "0.01")!
-        if amount > 0, amount < cent {
-            return "<\(money(cent, currency: currency))"
+        if amount > 0, amount < oneCent {
+            return "<\(money(oneCent, currency: currency))"
         }
         return money(amount, currency: currency)
     }
 
-    /// Partial-pricing coverage label: "<1% priced" for a positive sliver under 1%, "99% priced" at most when unpriced tokens remain
+    /// Partial-pricing coverage label: "<1% priced" for a positive sliver under 1%, "99% priced" at most when unpriced
+    /// tokens remain. Returns nil at 0% (shown as "unpriced" instead) and at 100%
     static func pricingCoverage(_ pricing: PricingCoverage?) -> String? {
-        guard let share = pricing?.pricedShare, share < 1 else { return nil }
-        if share > 0, share < 0.01 { return "<1% priced" }
+        guard let share = pricing?.pricedShare, share > 0, share < 1 else { return nil }
+        if share < 0.01 { return "<1% priced" }
         return "\(min(99, Int((share * 100).rounded(.down))))% priced"
     }
 

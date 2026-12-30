@@ -411,9 +411,9 @@ Subscriptions, discounts, batch pricing, and fast/priority service tiers are not
 
 A day whose tokens all come from unpriced models has no reported cost value, so it reads as missing, never as $0, and chart tooltips label it "unpriced" rather than "no data". A completed day scan with a valid pricing snapshot replaces any older estimate for that day with explicit unpriced coverage.
 
-The stored revision prevents older results from restoring it. An incomplete scan preserves the last-good estimate for days at or before the newest incomplete file and never writes a quiet-$0 row for incomplete days. Days strictly after every incomplete file update normally.
+The stored revision prevents older results from restoring it. An incomplete scan preserves the last-good estimate for unread days and withholds quiet-$0 or all-unpriced rows at or before an incomplete file. Days with priced tokens still write with `scanComplete: false` (so complete records stay protected) rather than freezing Cost updates, and days strictly after every incomplete file update normally.
 
-A day without tokens and a known zero-rate model remain recorded $0 values. In the UI, a recorded $0 with zero priced tokens while the companion token series is positive reads as "unpriced", never "$0.00".
+A day without tokens and a known zero-rate model remain recorded $0 values. In the UI, a legacy recorded $0 without pricing coverage while the companion token series is positive reads as "unpriced", and a stale zero-coverage `(0, 0)` row beside positive companion tokens hides the headline rather than printing a false "$0.00".
 
 ### Pricing coverage and model lookup
 

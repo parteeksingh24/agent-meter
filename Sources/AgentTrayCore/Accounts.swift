@@ -363,18 +363,7 @@ struct AccountDocument: Codable, Equatable {
         let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(self)
         guard data.count <= 1_024 * 1_024 else { throw AccountCatalogError.invalidPreferences }
-        let folder = url.deletingLastPathComponent()
-        let files = FileManager.default
-        try files.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let temporary = folder.appendingPathComponent(".accounts-\(UUID().uuidString).json")
-        guard files.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        guard rename(temporary.path, url.path) == 0 else {
-            let code = errno
-            unlink(temporary.path)
-            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
-        }
+        try AtomicFile.write(data, to: url, prefix: "accounts")
     }
 }
 

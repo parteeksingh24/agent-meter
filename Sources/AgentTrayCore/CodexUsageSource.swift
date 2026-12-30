@@ -270,14 +270,11 @@ struct CodexTranscriptState {
     /// The model of the turn in progress, from its `turn_context`
     var model: String?
     var total = TokenBreakdown()
-    var completed = TokenBreakdown()
+    /// Single cumulative watermark: inherited fork prefix plus all tokens already accounted for by emitted response or
+    /// turn events. Any positive `total.since(accounted)` at `task_complete`/`turn_aborted` becomes a fallback delta
+    var accounted = TokenBreakdown()
     var forkAnchor: Date?
-    var inherited = TokenBreakdown()
-    /// True during a turn that has already emitted per-response `token_usage_record` events, so that turn's closing
-    /// `task_complete` syncs the cumulative watermark without double-counting while any later turn lacking response
-    /// records still falls back cleanly to cumulative deltas
-    var sawResponseRecordThisTurn = false
-    /// Response IDs already counted in this file, so duplicate lines do not advance `completed` twice
+    /// Response IDs already counted in this file, so duplicate lines do not advance `accounted` twice
     var seenResponseIDs = Set<String>()
 
     mutating func consume(_ data: Data) -> LocalTokenEvent? {
@@ -293,38 +290,33 @@ struct CodexTranscriptState {
         }
         if type == "turn_context" {
             model = CLIUsageSupport.string(payload["model"])
-            if sawResponseRecordThisTurn {
-                completed = completed.union(total)
-                inherited = inherited.union(completed)
-                sawResponseRecordThisTurn = false
-            }
             return nil
         }
         if type == "token_usage_record",
            let responseID = CLIUsageSupport.string(payload["response_id"]),
            let usage = payload["usage"] as? [String: Any],
            let tokens = Self.breakdown(from: usage) {
-            sawResponseRecordThisTurn = true
-            let thread = (payload["thread_token_usage"] as? [String: Any]).flatMap(Self.breakdown(from:))
-            if seenResponseIDs.insert(responseID).inserted {
-                completed = completed.adding(tokens).union(thread ?? TokenBreakdown())
-            } else if let thread {
-                completed = completed.union(thread)
+            guard seenResponseIDs.insert(responseID).inserted else { return nil }
+            // Subagent transcripts can embed records from another thread; emit them for global response_id dedup
+            // without advancing this session's cumulative watermark
+            let recordThread = CLIUsageSupport.string(payload["thread_id"])
+            if recordThread == nil || sessionID == nil || recordThread == sessionID {
+                let thread = (payload["thread_token_usage"] as? [String: Any]).flatMap(Self.breakdown(from:))
+                accounted = accounted.adding(tokens).union(thread ?? TokenBreakdown())
             }
-            inherited = inherited.union(completed)
             let recordModel = CLIUsageSupport.string(payload["model"]) ?? model
             return LocalTokenEvent(id: UsageScope.identity(["codex-response", responseID]), timestamp: timestamp,
-                                   tokens: tokens, model: recordModel, perRequest: true)
+                                   tokens: tokens, model: recordModel)
         }
         guard let sessionID else { return nil }
-        if payload["type"] as? String == "token_count",
+        let payloadType = payload["type"] as? String
+        if payloadType == "token_count",
            let info = payload["info"] as? [String: Any], let usage = info["total_token_usage"] as? [String: Any],
            let running = Self.breakdown(from: usage), running.total >= total.total {
             total = running
             if let anchor = forkAnchor {
                 if timestamp.timeIntervalSince(anchor) < 1 {
-                    inherited = inherited.union(total)
-                    completed = completed.union(total)
+                    accounted = accounted.union(total)
                     forkAnchor = timestamp
                 } else {
                     forkAnchor = nil
@@ -332,21 +324,15 @@ struct CodexTranscriptState {
             }
             return nil
         }
-        let payloadType = payload["type"] as? String
         guard payloadType == "task_complete" || payloadType == "turn_aborted" else { return nil }
-        if sawResponseRecordThisTurn {
-            completed = completed.union(total)
-            inherited = inherited.union(completed)
-            sawResponseRecordThisTurn = false
-            return nil
-        }
-        guard forkAnchor == nil, total.total > completed.total else { return nil }
-        let prior = completed
+        guard forkAnchor == nil, total.total > accounted.total else { return nil }
+        let prior = accounted
         let delta = total.since(prior)
-        completed = total
+        guard delta.total > 0 else { return nil }
+        accounted = accounted.union(total)
         return LocalTokenEvent(id: UsageScope.identity(["codex", sessionID, String(total.total)]), timestamp: timestamp, tokens: delta,
                                model: model, sessionID: UsageScope.identity(["codex", sessionID]), cumulative: total,
-                               baseline: prior.union(inherited), perRequest: false)
+                               baseline: prior)
     }
 
     private static func breakdown(from usage: [String: Any]) -> TokenBreakdown? {
@@ -365,6 +351,7 @@ public struct CodexLocalUsageSource: UsageSource {
     public let connection: ProviderConnection
     public let sourceID = "codex.local-transcripts.v1"
     public var refreshPolicy: RefreshPolicy { .scheduled(every: 900) }
+    public var usesModelPricingCatalog: Bool { true }
     let home: URL
     private let timeZoneID: String
     private let configurationSupported: Bool
@@ -401,19 +388,17 @@ public struct CodexLocalUsageSource: UsageSource {
         let (cache, budget) = (cache, scanBudget)
         let scan = try await CLIUsageSupport.utilityScan {
             try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, cache: cache, initial: CodexTranscriptState(),
-                                           couldCarryUsage: Self.couldCarryUsage) { line, state in
+                                           isRelevant: Self.isRelevant) { line, state in
                 state.consume(line)
             }
         }
-        return SourceCollection(daily: try scan.batches(provider: .codex, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
-                                                        pricedAs: "openai", pricing: pricing.current) { models in
-            pricing.noteUnpricedModels(models, now: now)
-        }, hasMoreBackfill: scan.budgetExhausted)
+        return try scan.collection(provider: .codex, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
+                                   pricedAs: "openai", catalog: pricing)
     }
 
-    /// Oversized Codex lines are tool outputs (`response_item`), compaction blobs (`compacted`), and `event_msg`
-    /// `item_completed` payloads. Only session, turn, response-usage, or token/completion event records carry accounting
-    static func couldCarryUsage(_ prefix: Data) -> Bool {
+    /// Fast per-line prefix filter: only session, turn, response-usage, or token/completion event records carry
+    /// accounting; `response_item`, `compacted`, and `event_msg` `item_completed` payloads skip without decoding
+    static func isRelevant(_ prefix: Data) -> Bool {
         let types = LocalTranscriptReader.jsonLineTypes(in: prefix)
         guard let type = types.topLevel else { return true }
         switch type {

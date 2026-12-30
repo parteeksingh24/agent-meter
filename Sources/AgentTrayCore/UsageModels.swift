@@ -206,7 +206,9 @@ public struct PricingCoverage: Equatable, Codable, Sendable {
         let total = pricedTokens + unpricedTokens
         return total > 0 ? NSDecimalNumber(decimal: pricedTokens / total).doubleValue : nil
     }
-    static func + (lhs: Self, rhs: Self) -> Self {
+    /// True when tokens were counted but none had a listed price
+    public var isUnpriced: Bool { pricedTokens == 0 && unpricedTokens > 0 }
+    public static func + (lhs: Self, rhs: Self) -> Self {
         Self(pricedTokens: lhs.pricedTokens + rhs.pricedTokens, unpricedTokens: lhs.unpricedTokens + rhs.unpricedTokens)
     }
 }

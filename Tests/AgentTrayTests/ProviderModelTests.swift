@@ -209,7 +209,7 @@ struct DetailShapeTests {
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: nil) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: nil, pricing: nil) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: nil) == .unpriced)
-        #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: quiet) == .unpriced)
+        #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 20, pricing: quiet) == .missing)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: quiet) == .amount)
         #expect(ActivityView.estimateKind(amount: 4, tokenAmount: 20, pricing: mixed) == .amount)
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: explicit) == .unpriced)
@@ -217,6 +217,8 @@ struct DetailShapeTests {
         let sliver = PricingCoverage(pricedTokens: 39, unpricedTokens: 10_000)
         #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount) == "<1% priced")
         #expect(ActivityView.coverageLabel(pricing: PricingCoverage(pricedTokens: 999, unpricedTokens: 1), kind: .amount) == "99% priced")
+        #expect(ActivityView.coverageLabel(pricing: explicit, kind: .amount) == nil)
+        #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount, hasUnmeasuredRecordedDays: true) == nil)
         #expect(ActivityView.coverageLabel(pricing: priced, kind: .amount) == nil)
 
         let subCent = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
@@ -249,8 +251,13 @@ struct DetailShapeTests {
             ]
         )
         let reader = SeriesReader(series: costSeries, now: missingDay.start)
-        #expect(reader.valueText(reader.days[0]) == "$0.29 · <1% priced")
+        #expect(reader.valueLine(reader.days[0]) == "$0.29")
+        #expect(reader.detailLine(reader.days[0]) == "<1% priced")
+        #expect(reader.valueText(reader.days[0]) == "$0.29, <1% priced")
+        #expect(reader.valueLine(reader.days[1]) == "unpriced")
+        #expect(reader.detailLine(reader.days[1]) == nil)
         #expect(reader.valueText(reader.days[1]) == "unpriced")
+        #expect(reader.summary.contains("1 day unpriced"))
 
         let omitted = ActivityView.estimateEvidence(days: [
             UsageDay(period: missingDay, value: .missing, pricing: nil),

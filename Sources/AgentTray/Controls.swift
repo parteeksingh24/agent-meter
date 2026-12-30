@@ -368,6 +368,7 @@ struct PaperIconView: View {
 struct ChartTooltip: View {
     let title: String
     let value: String
+    var detail: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -377,6 +378,11 @@ struct ChartTooltip: View {
             Text(value)
                 .themeText(.value)
                 .foregroundStyle(Theme.Chart.tooltipValue)
+            if let detail, !detail.isEmpty {
+                Text(detail)
+                    .themeText(.dataCaption)
+                    .foregroundStyle(Theme.Chart.tooltipSecondary)
+            }
         }
         .fixedSize()
         .padding(Theme.Chart.tooltipInsets)

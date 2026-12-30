@@ -22,7 +22,7 @@ struct ChartDay: Identifiable, Equatable {
     }
 
     var isUnpriced: Bool {
-        amount == nil && pricing.map { $0.pricedTokens == 0 && $0.unpricedTokens > 0 } == true
+        amount == nil && pricing?.isUnpriced == true
     }
 
     var isPartial: Bool {
@@ -90,14 +90,35 @@ struct SeriesReader {
         day.isToday ? "Today" : labeler.full(day.start)
     }
 
-    /// "no data" for a missing day, "unpriced" when every token had no listed price, "0 tokens" for a recorded zero
-    func valueText(_ day: ChartDay) -> String {
+    /// Primary value line for a tooltip: "$1,234.56", "unpriced", or "no data"
+    func valueLine(_ day: ChartDay) -> String {
         guard let value = day.amount else { return day.isUnpriced ? "unpriced" : "no data" }
-        var text = Format.seriesValue(value, metric: metric)
+        return Format.seriesValue(value, metric: metric)
+    }
+
+    /// Optional secondary tooltip line carrying partial-pricing coverage and/or partial-day status
+    func detailLine(_ day: ChartDay) -> String? {
+        let parts = detailParts(day)
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    /// Spoken value for VoiceOver and audio-graph data points, joining qualifiers with commas rather than middle dots
+    func valueText(_ day: ChartDay) -> String {
+        let primary = valueLine(day)
+        let parts = detailParts(day)
+        return parts.isEmpty ? primary : ([primary] + parts).joined(separator: ", ")
+    }
+
+    private func detailParts(_ day: ChartDay) -> [String] {
+        guard day.amount != nil else { return [] }
+        var parts: [String] = []
         if case .estimatedCost = metric, let coverage = Format.pricingCoverage(day.pricing) {
-            text += " · \(coverage)"
+            parts.append(coverage)
         }
-        return day.isPartial && !isPartialThroughout ? "\(text), partial" : text
+        if day.isPartial && !isPartialThroughout {
+            parts.append("partial")
+        }
+        return parts
     }
 
     func spoken(_ day: ChartDay) -> String {
@@ -105,8 +126,12 @@ struct SeriesReader {
     }
 
     var summary: String {
-        guard let total = shownTotal else { return "No recorded days" }
-        return "\(Format.seriesValue(total.amount, metric: metric)) over \(total.days) of \(past.count) days with records"
+        let unpricedCount = past.filter(\.isUnpriced).count
+        let unpricedSuffix = unpricedCount > 0 ? ", \(unpricedCount) \(unpricedCount == 1 ? "day" : "days") unpriced" : ""
+        guard let total = shownTotal else {
+            return unpricedCount > 0 ? "No priced days\(unpricedSuffix)" : "No recorded days"
+        }
+        return "\(Format.seriesValue(total.amount, metric: metric)) over \(total.days) of \(past.count) days with records\(unpricedSuffix)"
     }
 
     func axisLabel(_ day: ChartDay) -> String {
@@ -232,7 +257,7 @@ struct DailyUsageChart: View {
                     }
                 }, plot: plot, width: width)
                 if let selected, let x = proxy.position(forX: selected.index) {
-                    ChartTooltip(title: reader.title(selected), value: reader.valueText(selected))
+                    ChartTooltip(title: reader.title(selected), value: reader.valueLine(selected), detail: reader.detailLine(selected))
                         .fixedSize()
                         .modifier(TooltipPlacement(anchorX: plot.minX + x, plot: plot))
                 }

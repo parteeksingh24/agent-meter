@@ -266,7 +266,7 @@ struct EstimatedCostTests {
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: claudeFile.path)
         let scan = try LocalTranscriptReader.scan(roots: [root], since: iso("2026-10-01T00:00:00Z"),
                                                   cache: LocalTranscriptCache<Void>(), initial: (),
-                                                  couldCarryUsage: ClaudeLocalUsageSource.couldCarryUsage) { line, _ in
+                                                  isRelevant: ClaudeLocalUsageSource.isRelevant) { line, _ in
             ClaudeLocalUsageSource.event(line)
         }
         #expect(scan.complete)
@@ -286,7 +286,7 @@ struct EstimatedCostTests {
         try FileManager.default.setAttributes([.modificationDate: now], ofItemAtPath: codexFile.path)
         let codexScan = try LocalTranscriptReader.scan(roots: [codexDir], since: iso("2026-10-01T00:00:00Z"),
                                                        cache: LocalTranscriptCache<CodexTranscriptState>(), initial: CodexTranscriptState(),
-                                                       couldCarryUsage: CodexLocalUsageSource.couldCarryUsage) { line, state in
+                                                       isRelevant: CodexLocalUsageSource.isRelevant) { line, state in
             state.consume(line)
         }
         #expect(codexScan.complete)
@@ -294,6 +294,52 @@ struct EstimatedCostTests {
                                                 now: now, pricedAs: "openai", pricing: pricing)
         #expect(codexResult[0].records.first?.value == 600)
         #expect(codexResult[1].records.first?.pricing == PricingCoverage(pricedTokens: 0, unpricedTokens: 600))
+    }
+
+    @Test("Codex ignores foreign subagent thread_id watermarks and keeps unrecorded tokens inside a turn")
+    func codexSubagentAndPartialRecordTurn() throws {
+        func line(_ type: String, _ payload: [String: Any]) throws -> Data {
+            try data(["type": type, "timestamp": "2026-10-01T12:00:00Z", "payload": payload])
+        }
+        var state = CodexTranscriptState()
+        _ = state.consume(try line("session_meta", ["id": "sub-1"]))
+        _ = state.consume(try line("turn_context", ["model": "gpt-5"]))
+        // Foreign thread_id record emits for global dedup without advancing sub-1's cumulative watermark
+        let foreign = try #require(state.consume(try line("token_usage_record", [
+            "response_id": "parent-resp", "thread_id": "parent-1", "model": "gpt-5",
+            "usage": ["input_tokens": 500_000, "output_tokens": 0],
+            "thread_token_usage": ["input_tokens": 900_000, "output_tokens": 0]])))
+        // Own response covers 100k of a 300k turn; task_complete captures the remaining 200k instead of dropping it
+        let own = try #require(state.consume(try line("token_usage_record", [
+            "response_id": "sub-resp", "thread_id": "sub-1", "model": "gpt-5",
+            "usage": ["input_tokens": 100_000, "output_tokens": 0]])))
+        _ = state.consume(try line("event_msg", ["type": "token_count", "info": [
+            "total_token_usage": ["input_tokens": 300_000, "output_tokens": 0]]]))
+        let remainder = try #require(state.consume(try line("event_msg", ["type": "task_complete"])))
+        let (tokens, _) = try batches([foreign, own, remainder], pricedAs: "openai")
+        // 500k foreign + 100k own + 200k remainder = 800k
+        #expect(tokens.value == 800_000)
+    }
+
+    @Test("jsonLineTypes extracts top-level and payload types safely across edge cases")
+    func jsonLineTypesEdgeCases() {
+        let cases: [(String, String?, String?)] = [
+            (#"{"type":"event_msg","payload":{"type":"item_completed","nested":{"type":"token_count"}}}"#, "event_msg", "item_completed"),
+            (#"{"text":"escaped \"type\":\"fake\"","type":"user"}"#, "user", nil),
+            (#"{"items":[{"type":"ignored"}],"type":"event_msg","payload":{"arr":[1,2],"type":"token_count"}}"#, "event_msg", "token_count"),
+            (#"{"type":"unterminated"#, nil, nil),
+            (#"{"message":{"id":"m1","content":"\#(String(repeating: "x", count: 4200))"},"type":"assistant"}"#, nil, nil),
+            (#"{"parentUuid":null,"message":{"role":"assistant","content":"hi"},"type":"assistant"}"#, "assistant", nil),
+        ]
+        for (raw, expectedTop, expectedPayload) in cases {
+            let prefix = Data(raw.utf8).prefix(4_096)
+            let parsed = LocalTranscriptReader.jsonLineTypes(in: Data(prefix))
+            #expect(parsed.topLevel == expectedTop)
+            #expect(parsed.payload == expectedPayload)
+        }
+        // Real Claude key order with >4 KiB message returns nil -> isRelevant fails safe (true)
+        let bigClaude = Data(#"{"message":{"id":"m1","content":"\#(String(repeating: "x", count: 4200))"},"type":"assistant"}"#.utf8).prefix(4_096)
+        #expect(ClaudeLocalUsageSource.isRelevant(Data(bigClaude)))
     }
 
     @Test("Coverage on a token series is rejected")

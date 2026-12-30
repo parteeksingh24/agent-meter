@@ -27,6 +27,9 @@ struct TokenBreakdown: Equatable, Sendable {
     /// Saturates rather than traps: `since` and `union` build breakdowns without the initializer's check
     var total: Int64 { Self.sum(counts) ?? .max }
 
+    /// Total prompt input tokens (uncached input plus cache reads and writes) used to evaluate context-length tiers
+    var promptTotal: Int64 { Self.sum([input, cacheRead, cacheWrite, cacheWriteHour]) ?? .max }
+
     /// What `self` adds over `earlier`, per category and never negative. Both are running totals of one session
     func since(_ earlier: TokenBreakdown) -> TokenBreakdown {
         TokenBreakdown(zip(counts, earlier.counts).map { max(0, $0 - $1) })
@@ -56,67 +59,69 @@ struct TokenBreakdown: Equatable, Sendable {
     }
 }
 
-/// Context-length pricing tier in USD per million tokens, applied to a single request whose total input exceeds `threshold`
-struct ContextTier: Equatable, Sendable {
-    let threshold: Int64
+/// Per-million-token USD list rates for one pricing tier (base or long-context)
+struct RateCard: Equatable, Sendable {
     let input: Decimal
     let output: Decimal
     let cacheRead: Decimal
     let cacheWrite: Decimal
-
-    var cacheWriteHour: Decimal { input * 2 }
-}
-
-/// List rates for one model in USD per million tokens. A cache rate the source omits is the input rate, so cached
-/// input is never priced as free
-struct ModelRates: Equatable, Sendable {
-    let input: Decimal
-    let output: Decimal
-    let cacheRead: Decimal
-    let cacheWrite: Decimal
-    /// Context tiers sorted ascending by threshold, such as OpenAI's >272k or Haiku 5.5's >100k tier
-    let contextTiers: [ContextTier]
-
-    init(input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal, contextTiers: [ContextTier] = []) {
-        self.input = input
-        self.output = output
-        self.cacheRead = cacheRead
-        self.cacheWrite = cacheWrite
-        self.contextTiers = contextTiers.sorted { $0.threshold < $1.threshold }
-    }
 
     /// "1-hour cache write tokens are 2 times the base input tokens price", in Anthropic's prompt caching guide
     /// (https://platform.claude.com/docs/en/build-with-claude/prompt-caching, checked December 30, 2026). models.dev
     /// lists only the 5-minute write rate
     var cacheWriteHour: Decimal { input * 2 }
 
-    /// Prices `tokens` in USD. Single-request events (`perRequest: true`) use the highest exceeded context tier when
-    /// the model defines one; multi-response aggregates stay on base rates
-    func cost(_ tokens: TokenBreakdown, perRequest: Bool = true) -> Decimal {
-        let active: (input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal, cacheWriteHour: Decimal)
-        if perRequest, !contextTiers.isEmpty {
-            let promptTokens = Self.promptTotal(tokens)
-            if let tier = contextTiers.last(where: { promptTokens > $0.threshold }) {
-                active = (tier.input, tier.output, tier.cacheRead, tier.cacheWrite, tier.cacheWriteHour)
-            } else {
-                active = (input, output, cacheRead, cacheWrite, cacheWriteHour)
-            }
-        } else {
-            active = (input, output, cacheRead, cacheWrite, cacheWriteHour)
-        }
-        return (Decimal(tokens.input) * active.input + Decimal(tokens.output) * active.output
-            + Decimal(tokens.cacheRead) * active.cacheRead + Decimal(tokens.cacheWrite) * active.cacheWrite
-            + Decimal(tokens.cacheWriteHour) * active.cacheWriteHour) / 1_000_000
+    func cost(_ tokens: TokenBreakdown) -> Decimal {
+        (Decimal(tokens.input) * input + Decimal(tokens.output) * output
+            + Decimal(tokens.cacheRead) * cacheRead + Decimal(tokens.cacheWrite) * cacheWrite
+            + Decimal(tokens.cacheWriteHour) * cacheWriteHour) / 1_000_000
+    }
+}
+
+/// Context-length pricing tier in USD per million tokens, applied to a single request whose total input exceeds `threshold`
+struct ContextTier: Equatable, Sendable {
+    let threshold: Int64
+    let rates: RateCard
+
+    var input: Decimal { rates.input }
+    var output: Decimal { rates.output }
+    var cacheRead: Decimal { rates.cacheRead }
+    var cacheWrite: Decimal { rates.cacheWrite }
+
+    init(threshold: Int64, input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal) {
+        self.threshold = threshold
+        self.rates = RateCard(input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite)
+    }
+}
+
+/// List rates for one model in USD per million tokens. A cache rate the source omits is the input rate, so cached
+/// input is never priced as free
+struct ModelRates: Equatable, Sendable {
+    let base: RateCard
+    /// Context tiers sorted ascending by threshold, such as OpenAI's >272k or Haiku 5.5's >100k tier
+    let contextTiers: [ContextTier]
+
+    var input: Decimal { base.input }
+    var output: Decimal { base.output }
+    var cacheRead: Decimal { base.cacheRead }
+    var cacheWrite: Decimal { base.cacheWrite }
+    var cacheWriteHour: Decimal { base.cacheWriteHour }
+
+    init(input: Decimal, output: Decimal, cacheRead: Decimal, cacheWrite: Decimal, contextTiers: [ContextTier] = []) {
+        self.base = RateCard(input: input, output: output, cacheRead: cacheRead, cacheWrite: cacheWrite)
+        self.contextTiers = contextTiers.sorted { $0.threshold < $1.threshold }
     }
 
-    private static func promptTotal(_ tokens: TokenBreakdown) -> Int64 {
-        var total: Int64 = 0
-        for count in [tokens.input, tokens.cacheRead, tokens.cacheWrite, tokens.cacheWriteHour] {
-            let next = total.addingReportingOverflow(count)
-            if next.overflow { return .max }
-            total = next.partialValue
-        }
-        return total
+    /// Prices `tokens` in USD. Single-request events (`perRequest: true`) use the highest exceeded context tier when
+    /// the model defines one; multi-response aggregates (`perRequest: false`) stay on base rates
+    func cost(_ tokens: TokenBreakdown, perRequest: Bool) -> Decimal {
+        card(for: tokens, perRequest: perRequest).cost(tokens)
+    }
+
+    private func card(for tokens: TokenBreakdown, perRequest: Bool) -> RateCard {
+        guard perRequest, !contextTiers.isEmpty else { return base }
+        let promptTokens = tokens.promptTotal
+        return contextTiers.last(where: { promptTokens > $0.threshold })?.rates ?? base
     }
 }
 
@@ -209,7 +214,8 @@ struct ModelPricing: Equatable, Sendable {
     }
 
     /// A remote refresh must supply a plausible set of models for every tracked provider before replacing cached rates:
-    /// non-empty, and when compared against a populated bundled baseline, at least half as many models up to a floor of 5
+    /// non-empty, and when compared against a populated bundled baseline, at least half as many models up to a floor
+    /// of 5 (small enough to survive legitimate catalog consolidation, large enough to reject single-model stubs)
     func isPlausibleRemote(against baseline: ModelPricing? = nil) -> Bool {
         guard isAvailable else { return false }
         return Self.trackedProviders.allSatisfy { provider in

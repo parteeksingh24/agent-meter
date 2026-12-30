@@ -539,8 +539,7 @@ public actor UsageDatabase {
                 guard let record = recorded[period.start.timeIntervalSince1970], record.period == period else {
                     return UsageDay(period: period, value: .missing)
                 }
-                if case .estimatedCost = descriptor.key.metric, let pricing = record.pricing,
-                   pricing.pricedTokens == 0, pricing.unpricedTokens > 0 {
+                if case .estimatedCost = descriptor.key.metric, let pricing = record.pricing, pricing.isUnpriced {
                     return UsageDay(period: period, value: .missing, pricing: pricing)
                 }
                 return UsageDay(period: period, value: .recorded(record.value, coverage: record.coverage), pricing: record.pricing)

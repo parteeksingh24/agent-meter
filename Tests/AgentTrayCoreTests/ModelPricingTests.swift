@@ -51,7 +51,7 @@ struct ModelPricingTests {
         let tokens = try #require(TokenBreakdown(input: 1_000_000, output: 500_000, cacheRead: 2_000_000, cacheWrite: 100_000))
         let rates = try #require(pricing.rates(provider: "anthropic", model: "claude-sonnet-4-5"))
         // 3 + 7.5 + 0.6 + 0.375
-        #expect(rates.cost(tokens) == Decimal(string: "11.475"))
+        #expect(rates.cost(tokens, perRequest: true) == Decimal(string: "11.475"))
     }
 
     @Test("A cache rate the source omits bills at the input rate, never free")
@@ -59,7 +59,7 @@ struct ModelPricingTests {
         let tokens = try #require(TokenBreakdown(input: 0, output: 0, cacheRead: 1_000_000, cacheWrite: 1_000_000))
         let rates = try #require(pricing.rates(provider: "openai", model: "gpt-5"))
         // 0.125 for reads, then 1.25 for writes at the input rate
-        #expect(rates.cost(tokens) == Decimal(string: "1.375"))
+        #expect(rates.cost(tokens, perRequest: true) == Decimal(string: "1.375"))
     }
 
     @Test("A 1-hour cache write bills at twice the input rate, a 5-minute one at the listed write rate")
@@ -67,7 +67,7 @@ struct ModelPricingTests {
         let tokens = try #require(TokenBreakdown(input: 0, output: 0, cacheWrite: 1_000_000, cacheWriteHour: 1_000_000))
         let rates = try #require(pricing.rates(provider: "anthropic", model: "claude-sonnet-4-5"))
         // 3.75 for the 5-minute write, then 6 for the 1-hour write
-        #expect(rates.cost(tokens) == Decimal(string: "9.75"))
+        #expect(rates.cost(tokens, perRequest: true) == Decimal(string: "9.75"))
     }
 
     @Test("Negative or overflowing counts are rejected, and a merged total saturates")

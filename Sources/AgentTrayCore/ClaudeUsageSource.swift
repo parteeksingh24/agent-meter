@@ -353,6 +353,8 @@ public struct ClaudeLocalUsageSource: UsageSource {
         return LocalTranscriptReader.identity(connection: connection, home: home)
     }
 
+    private static let usageNeedle = Data("\"usage\"".utf8)
+
     public func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection {
         guard identity.matches(try await resolveIdentity()), let scope = identity.scopes.first else { throw SourceFailure.unavailable }
         let root = home.appendingPathComponent("projects")
@@ -361,13 +363,13 @@ public struct ClaudeLocalUsageSource: UsageSource {
         let scan = try await CLIUsageSupport.utilityScan {
             try LocalTranscriptReader.scan(roots: [root], since: since, budget: budget, cache: cache, initial: (),
                                            couldCarryUsage: Self.couldCarryUsage) { line, _ in
-                line.range(of: Data("\"usage\"".utf8)) != nil ? Self.event(line) : nil
+                line.range(of: Self.usageNeedle) != nil ? Self.event(line) : nil
             }
         }
         return SourceCollection(daily: try scan.batches(provider: .claude, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
                                                         pricedAs: "anthropic", pricing: pricing.current) { models in
             pricing.noteUnpricedModels(models, now: now)
-        })
+        }, hasMoreBackfill: scan.budgetExhausted)
     }
 
     /// Oversized Claude lines in practice are `api-request-blob` and `user` payloads carrying images or file dumps.

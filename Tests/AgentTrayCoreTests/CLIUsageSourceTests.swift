@@ -445,12 +445,43 @@ struct CLIUsageSourceTests {
         defer { try? FileManager.default.removeItem(at: home) }
         let identity = try await source.resolveIdentity()
         let now = iso("2026-10-07T20:00:00Z")
-        let first = try await source.collect(identity: identity, now: now).daily[0]
+        let firstCollection = try await source.collect(identity: identity, now: now)
+        let first = firstCollection.daily[0]
         #expect(tokenDays(first) == [iso("2026-10-07T00:00:00Z"): 1_200])
         #expect(!first.scanComplete)
-        let second = try await source.collect(identity: identity, now: now).daily[0]
+        #expect(firstCollection.hasMoreBackfill)
+        let secondCollection = try await source.collect(identity: identity, now: now)
+        let second = secondCollection.daily[0]
         #expect(tokenDays(second) == [iso("2026-09-20T00:00:00Z"): 500, iso("2026-10-07T00:00:00Z"): 1_200])
         #expect(second.records.allSatisfy { $0.coverage == .partial })
+        #expect(!secondCollection.hasMoreBackfill)
+    }
+
+    @Test("UsageSampler continues budget-limited local backfill immediately without waiting for the 15-minute poll interval")
+    func samplerContinuesBudgetLimitedBackfill() async throws {
+        let (home, source) = try budgetLimitedCodex()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let db = try UsageDatabase()
+        let sampler = UsageSampler(database: db, sources: [source])
+        let now = iso("2026-10-07T20:00:00Z")
+        await sampler.refresh(.due, now: now)
+        await sampler.waitForIdle()
+        // Pass 1 set hasMoreBackfill, so the next due refresh runs immediately at the same timestamp instead of waiting 900s
+        await sampler.refresh(.due, now: now)
+        await sampler.waitForIdle()
+        let identity = try await source.resolveIdentity()
+        let scope = try #require(identity.scopes.first)
+        let descriptor = SeriesDescriptor(key: SeriesKey(provider: .codex, scopeID: scope.id,
+                                                         metric: .tokens(.inputOutputIncludingCache),
+                                                         dataset: "local-transcripts", timeZoneID: "UTC"),
+                                          scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
+        let query = try DailyQuery(endDay: now, range: .thirty, timeZoneID: "UTC")
+        let series = try await db.dailySeries(descriptor, query: query)
+        let byDay = Dictionary(uniqueKeysWithValues: series.days.compactMap { day -> (Date, Decimal)? in
+            guard case .recorded(let amount, _) = day.value, amount != 0 else { return nil }
+            return (day.period.start, amount)
+        })
+        #expect(byDay == [iso("2026-09-20T00:00:00Z"): 500, iso("2026-10-07T00:00:00Z"): 1_200])
     }
 
     @Test("Local history records covered quiet days as zero and leaves unread or out-of-window days absent, never zero")

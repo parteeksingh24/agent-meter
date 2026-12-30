@@ -421,6 +421,8 @@ struct LocalTranscriptScan: Sendable {
     var unreadThrough: Date?
     /// Files with genuinely dropped usage records or unterminated lines were modified up to this instant
     var incompleteThrough: Date?
+    /// True only when the pass consumed its byte budget and stopped with remaining files to backfill
+    var budgetExhausted = false
 
     mutating func add(_ event: LocalTokenEvent) {
         // Assistant blocks and resumed session copies can contain the same completed usage
@@ -525,6 +527,7 @@ final class LocalTranscriptCache<State>: @unchecked Sendable {
 
 enum LocalTranscriptReader {
     static let passBudget = 1_024 * 1_024 * 1_024
+    private static let readChunkSize = 512 * 1_024
     private static let fileLimit = 10_000
     private static let lineLimit = 1_024 * 1_024
     private static let oversizedPrefixLimit = 4_096
@@ -571,6 +574,7 @@ enum LocalTranscriptReader {
                 } else {
                     scan.complete = false
                     scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
+                    if remaining == 0 && remaining < budget { scan.budgetExhausted = true }
                 }
             }
             // A dropped relevant record or an unterminated trailing line leaves this file partially read
@@ -632,13 +636,22 @@ enum LocalTranscriptReader {
         while remaining > 0 {
             try Task.checkCancellation()
             let next: Data?
-            do { next = try handle.read(upToCount: min(65_536, remaining)) } catch { return false }
+            do { next = try handle.read(upToCount: min(readChunkSize, remaining)) } catch { return false }
             guard let chunk = next, !chunk.isEmpty else { break }
             remaining -= chunk.count
             var lineStart = chunk.startIndex
             while lineStart < chunk.endIndex {
                 let newline = chunk[lineStart...].firstIndex(of: 10)
                 let end = newline ?? chunk.endIndex
+                if buffer.isEmpty && !entry.droppingLine, let newline {
+                    let line = chunk[lineStart..<end]
+                    if couldCarryUsage(line.prefix(oversizedPrefixLimit)), let event = consume(line, &entry.state) {
+                        entry.events.append(event)
+                    }
+                    lineStart = newline + 1
+                    entry.offset = position + UInt64(lineStart - chunk.startIndex)
+                    continue
+                }
                 if !entry.droppingLine {
                     if buffer.count + end - lineStart > lineLimit {
                         var prefix = Data(buffer.prefix(oversizedPrefixLimit))
@@ -652,7 +665,8 @@ enum LocalTranscriptReader {
                     } else { buffer.append(contentsOf: chunk[lineStart..<end]) }
                 }
                 guard let newline else { break }
-                if !entry.droppingLine, let event = consume(buffer, &entry.state) { entry.events.append(event) }
+                if !entry.droppingLine, couldCarryUsage(buffer.prefix(oversizedPrefixLimit)),
+                   let event = consume(buffer, &entry.state) { entry.events.append(event) }
                 buffer.removeAll(keepingCapacity: true); entry.droppingLine = false
                 lineStart = newline + 1
                 entry.offset = position + UInt64(lineStart - chunk.startIndex)
@@ -667,62 +681,64 @@ enum LocalTranscriptReader {
     /// Reads the top-level `"type"` and nested `"payload"."type"` string values from a JSON line prefix without
     /// decoding the whole line. Ignores deeper `"type"` keys and returns nil for any field not found, so callers fail safe
     static func jsonLineTypes(in prefix: Data) -> (topLevel: String?, payload: String?) {
-        let bytes = Array(prefix)
-        var i = 0
-        var depth = 0
-        var inPayload = false
-        var topLevel: String?
-        var payloadType: String?
-        func skipWhitespace() {
-            while i < bytes.count, bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13 { i += 1 }
-        }
-        func readString() -> String? {
-            guard i < bytes.count, bytes[i] == 34 else { return nil }
-            i += 1
-            let start = i
-            var escaped = false
-            while i < bytes.count {
-                let b = bytes[i]
-                if escaped { escaped = false; i += 1; continue }
-                if b == 92 { escaped = true; i += 1; continue }
-                if b == 34 {
-                    let result = String(decoding: bytes[start..<i], as: UTF8.self)
-                    i += 1
-                    return result
-                }
-                i += 1
+        prefix.withUnsafeBytes { bytes in
+            var i = 0
+            var depth = 0
+            var inPayload = false
+            var topLevel: String?
+            var payloadType: String?
+            let count = bytes.count
+            func skipWhitespace() {
+                while i < count, bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13 { i += 1 }
             }
-            return nil
-        }
-        while i < bytes.count {
-            let b = bytes[i]
-            if b == 123 || b == 91 { // '{' or '['
-                depth += 1; i += 1
-            } else if b == 125 || b == 93 { // '}' or ']'
-                if b == 125 && depth == 2 && inPayload { inPayload = false }
-                depth = max(0, depth - 1); i += 1
-            } else if b == 34 { // '"'
-                guard let key = readString() else { break }
-                if depth == 1 || (depth == 2 && inPayload) {
-                    skipWhitespace()
-                    if i < bytes.count, bytes[i] == 58 { // ':'
+            func readString() -> String? {
+                guard i < count, bytes[i] == 34 else { return nil }
+                i += 1
+                let start = i
+                var escaped = false
+                while i < count {
+                    let b = bytes[i]
+                    if escaped { escaped = false; i += 1; continue }
+                    if b == 92 { escaped = true; i += 1; continue }
+                    if b == 34 {
+                        let result = String(decoding: UnsafeRawBufferPointer(rebasing: bytes[start..<i]), as: UTF8.self)
                         i += 1
+                        return result
+                    }
+                    i += 1
+                }
+                return nil
+            }
+            while i < count {
+                let b = bytes[i]
+                if b == 123 || b == 91 { // '{' or '['
+                    depth += 1; i += 1
+                } else if b == 125 || b == 93 { // '}' or ']'
+                    if b == 125 && depth == 2 && inPayload { inPayload = false }
+                    depth = max(0, depth - 1); i += 1
+                } else if b == 34 { // '"'
+                    guard let key = readString() else { break }
+                    if depth == 1 || (depth == 2 && inPayload) {
                         skipWhitespace()
-                        if depth == 1, key == "type", topLevel == nil, i < bytes.count, bytes[i] == 34 {
-                            topLevel = readString()
-                        } else if depth == 1, key == "payload", i < bytes.count, bytes[i] == 123 {
-                            depth += 1; inPayload = true; i += 1
-                        } else if depth == 2, inPayload, key == "type", payloadType == nil, i < bytes.count, bytes[i] == 34 {
-                            payloadType = readString()
+                        if i < count, bytes[i] == 58 { // ':'
+                            i += 1
+                            skipWhitespace()
+                            if depth == 1, key == "type", topLevel == nil, i < count, bytes[i] == 34 {
+                                topLevel = readString()
+                            } else if depth == 1, key == "payload", i < count, bytes[i] == 123 {
+                                depth += 1; inPayload = true; i += 1
+                            } else if depth == 2, inPayload, key == "type", payloadType == nil, i < count, bytes[i] == 34 {
+                                payloadType = readString()
+                            }
                         }
                     }
+                } else {
+                    i += 1
                 }
-            } else {
-                i += 1
+                if topLevel != nil && payloadType != nil { break }
             }
-            if topLevel != nil && payloadType != nil { break }
+            return (topLevel, payloadType)
         }
-        return (topLevel, payloadType)
     }
 
     static func identity(connection: ProviderConnection, home: URL) -> SourceIdentity {

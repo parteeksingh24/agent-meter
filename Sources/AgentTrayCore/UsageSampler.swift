@@ -43,6 +43,7 @@ public actor UsageSampler {
     /// open after it does, once
     private var unreadResets: [String: Date] = [:]
     private var membershipDue = Set<String>()
+    private var backfillTasks: [String: Task<Void, Never>] = [:]
     private var retiringAccountConnections = Set<String>()
     private var lastPublished: UsageRuntimeState?
     private var lastStorageRevision: Int?
@@ -87,6 +88,8 @@ public actor UsageSampler {
         pricing.setOnRatesUpdated(nil)
         loop?.cancel()
         loop = nil
+        backfillTasks.values.forEach { $0.cancel() }
+        backfillTasks.removeAll()
         let pending = Array(running.values)
         pending.forEach { $0.task.cancel() }
         await serviceStatuses.stop()
@@ -211,8 +214,10 @@ public actor UsageSampler {
                 candidates: retiringAccountConnections)
             retiringAccountConnections.subtract(retired.retiredConnectionIDs.union(installed))
             for source in removed where !sources.contains(where: { Self.key($0) == Self.key(source) }) {
-                nextDue[Self.key(source)] = nil
-                failures[Self.key(source)] = nil
+                let removedKey = Self.key(source)
+                backfillTasks.removeValue(forKey: removedKey)?.cancel()
+                nextDue[removedKey] = nil
+                failures[removedKey] = nil
             }
             for source in sources where owned(source) && retired.affectedRemainingConnectionIDs.contains(source.connection.id) {
                 nextDue[Self.key(source)] = nil
@@ -236,6 +241,7 @@ public actor UsageSampler {
     }
 
     private func launch(_ source: any UsageSource, key: String, now: Date) {
+        backfillTasks.removeValue(forKey: key)?.cancel()
         let id = UUID()
         lastLaunched[key] = now
         let task = Task { [weak self] in
@@ -245,7 +251,21 @@ public actor UsageSampler {
         running[key] = InFlight(id: id, task: task)
     }
 
-    private var isIdle: Bool { running.isEmpty && !stopping }
+    private var isIdle: Bool { running.isEmpty && backfillTasks.isEmpty && !stopping }
+
+    private func scheduleBackfill(for key: String) {
+        backfillTasks[key]?.cancel()
+        backfillTasks[key] = Task { [weak self] in
+            do { try await Task.sleep(for: Self.backfillPause) } catch { return }
+            await self?.runBackfill(for: key)
+        }
+    }
+
+    private func runBackfill(for key: String) async {
+        backfillTasks.removeValue(forKey: key)
+        guard !stopping, !Task.isCancelled else { return }
+        await refresh(.due)
+    }
 
     public func waitForIdle() async {
         for work in Array(running.values) { await work.task.value }
@@ -256,6 +276,7 @@ public actor UsageSampler {
         var attempt: CollectionAttempt?
         var succeeded = false
         var superseded = false
+        var hasMoreBackfill = false
         var failedReason: SourceFailure?
         let clock = ContinuousClock()
         let started = clock.now
@@ -296,6 +317,7 @@ public actor UsageSampler {
                 }
                 try Task.checkCancellation()
                 try await database.apply(ticket, updates: result.updates, daily: result.daily, complete: result.complete)
+                hasMoreBackfill = result.hasMoreBackfill
                 nextReset = Self.soonestReset(result.updates, after: now)
                 // A reset inside its grace is still unread: the provider may not have opened the new window
                 unreadReset = Self.soonestReset(result.updates, after: now.addingTimeInterval(-Self.resetGrace))
@@ -348,12 +370,13 @@ public actor UsageSampler {
         if succeeded { failures[key] = 0 }
         else if !Task.isCancelled, !superseded { failures[key, default: 0] += 1 }
         let dueAfterMembershipChange = membershipDue.remove(key) != nil
+        let continueBackfill = succeeded && hasMoreBackfill
         switch source.refreshPolicy {
         case .scheduled(let interval):
             let regular = now.addingTimeInterval(Self.wait(afterFailures: failures[key, default: 0], interval: interval))
             // A window that resets before the next regular read gets its fresh numbers just after the reset instead
             let afterReset = nextReset.map { $0.addingTimeInterval(Self.resetGrace) }
-            nextDue[key] = dueAfterMembershipChange ? .distantPast : (superseded ? now : min(regular, afterReset ?? regular))
+            nextDue[key] = (dueAfterMembershipChange || continueBackfill) ? .distantPast : (superseded ? now : min(regular, afterReset ?? regular))
         case .onDemand:
             // Whatever the outcome, the next read waits for the user. A read past a reset's grace spends that reset
             nextDue[key] = .distantFuture
@@ -364,6 +387,9 @@ public actor UsageSampler {
             return
         }
         await publish()
+        if continueBackfill, loop != nil, !stopping, !Task.isCancelled {
+            scheduleBackfill(for: key)
+        }
     }
 
     /// A plan and a login are part of the account's stored binding. A plan is named by the identity or by the read, a
@@ -388,6 +414,7 @@ public actor UsageSampler {
     }
 
     private static let retryWaits: [TimeInterval] = [60, 300, 600, 900]
+    private static let backfillPause: Duration = .milliseconds(250)
 
     /// How long after a reset to re-read, so the provider has opened the new window. CodexBar waits the same 30 s
     static let resetGrace: TimeInterval = 30

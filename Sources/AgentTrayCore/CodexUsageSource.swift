@@ -402,20 +402,13 @@ public struct CodexLocalUsageSource: UsageSource {
         let scan = try await CLIUsageSupport.utilityScan {
             try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, cache: cache, initial: CodexTranscriptState(),
                                            couldCarryUsage: Self.couldCarryUsage) { line, state in
-                guard line.range(of: Data("\"token_usage_record\"".utf8)) != nil ||
-                      line.range(of: Data("\"token_count\"".utf8)) != nil ||
-                      line.range(of: Data("\"task_complete\"".utf8)) != nil ||
-                      line.range(of: Data("\"turn_aborted\"".utf8)) != nil ||
-                      line.range(of: Data("\"session_meta\"".utf8)) != nil ||
-                      line.range(of: Data("\"turn_context\"".utf8)) != nil
-                else { return nil }
-                return state.consume(line)
+                state.consume(line)
             }
         }
         return SourceCollection(daily: try scan.batches(provider: .codex, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
                                                         pricedAs: "openai", pricing: pricing.current) { models in
             pricing.noteUnpricedModels(models, now: now)
-        })
+        }, hasMoreBackfill: scan.budgetExhausted)
     }
 
     /// Oversized Codex lines are tool outputs (`response_item`), compaction blobs (`compacted`), and `event_msg`

@@ -163,13 +163,13 @@ struct ActivityView: View {
         if let pricing, pricing.pricedTokens == 0, pricing.unpricedTokens > 0 { return .unpriced }
         guard amount != nil else { return .missing }
         if let pricing, pricing.pricedTokens > 0 { return .amount }
-        if pricing == nil, (tokenAmount ?? 0) > 0 { return .unpriced }
+        if (tokenAmount ?? 0) > 0 { return .unpriced }
         return .amount
     }
 
     static func coverageLabel(pricing: PricingCoverage?, kind: EstimateKind) -> String? {
-        guard kind == .amount, let share = pricing?.pricedShare, share < 1 else { return nil }
-        return "\(Int((share * 100).rounded(.down)))% priced"
+        guard kind == .amount else { return nil }
+        return Format.pricingCoverage(pricing)
     }
 
     /// Tokens beside an estimate only when scope, dataset, and day basis match. A different dataset is not evidence.
@@ -196,7 +196,7 @@ struct ActivityView: View {
         if case .estimatedCost(let currency) = metric {
             switch estimateKind(amount: amount, tokenAmount: tokenAmount, pricing: pricing) {
             case .amount:
-                return ReadoutPresentation(text: Format.money(amount ?? 0, currency: currency), caption: caption, hidden: false)
+                return ReadoutPresentation(text: Format.cost(amount ?? 0, currency: currency), caption: caption, hidden: false)
             case .unpriced:
                 return ReadoutPresentation(text: "unpriced", caption: "", hidden: false)
             case .missing:
@@ -211,8 +211,10 @@ struct ActivityView: View {
         switch metric {
         case .tokens, .inputTokens, .outputTokens, .requests:
             Format.compact(amount)
-        case .estimatedCost(let currency), .actualCost(let currency), .includedCost(let currency):
+        case .estimatedCost(let currency):
             // The caption carries "at API rates" or "estimated". Format.estimate would repeat it in the figure.
+            Format.cost(amount, currency: currency)
+        case .actualCost(let currency), .includedCost(let currency):
             Format.money(amount, currency: currency)
         }
     }
@@ -316,7 +318,7 @@ struct ActivityView: View {
                 caption([sharedScope ? descriptor.scopeLabel : nil, descriptor.dayBasis, coverageNote(descriptor)].compactMap { $0 }.joined(separator: " · "))
             } else {
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: [descriptor.scopeLabel, coverageNote(descriptor)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                             caption: [descriptor.scopeLabel, descriptor.dayBasis, coverageNote(descriptor)].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             }
             Spacer(minLength: 0)
         }

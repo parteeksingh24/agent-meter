@@ -284,7 +284,7 @@ public struct RecordedTotal: Equatable, Sendable {
     public let completeDays: Int
     public let partialDays: Int
     public let requestedDays: Int
-    /// Summed over the recorded days that carry it
+    /// Summed over every day in the range that carries it, including explicitly unpriced days
     public let pricing: PricingCoverage?
 }
 public struct DailySeries: Equatable, Sendable {
@@ -295,10 +295,10 @@ public struct DailySeries: Equatable, Sendable {
         var sum: Decimal = 0; var complete = 0; var partial = 0
         var pricing: PricingCoverage?
         for day in days {
+            if let priced = day.pricing { pricing = pricing.map { $0 + priced } ?? priced }
             if case let .recorded(amount, coverage) = day.value {
                 sum += amount
                 if coverage == .complete { complete += 1 } else { partial += 1 }
-                if let priced = day.pricing { pricing = pricing.map { $0 + priced } ?? priced }
             }
         }
         guard complete + partial > 0 else { return nil }

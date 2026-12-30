@@ -23,6 +23,7 @@ public actor UsageSampler {
     private static let logger = Logger(subsystem: AgentMeterStorage.bundleIdentifier, category: "sampling")
 
     public nonisolated let serviceStatuses: ServiceStatusMonitor
+    public nonisolated let pricing: ModelPricingCatalog
     public nonisolated let updates: AsyncStream<UsageRuntimeState>
     private let continuation: AsyncStream<UsageRuntimeState>.Continuation
     private let database: UsageDatabase
@@ -49,8 +50,9 @@ public actor UsageSampler {
     private var lastExported: [ProviderSnapshot]?
 
     public init(database: UsageDatabase, sources: [any UsageSource], serviceStatuses: ServiceStatusMonitor = ServiceStatusMonitor(),
-                export: UsageExportFile? = nil) {
+                pricing: ModelPricingCatalog = .offline, export: UsageExportFile? = nil) {
         self.serviceStatuses = serviceStatuses
+        self.pricing = pricing
         self.database = database
         self.sources = sources
         self.export = export
@@ -61,6 +63,9 @@ public actor UsageSampler {
 
     public func start() async {
         guard loop == nil, !stopping else { return }
+        pricing.setOnRatesUpdated { [weak self] in
+            Task { await self?.repriceLocalSources() }
+        }
         loop = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refresh()
@@ -74,15 +79,18 @@ public actor UsageSampler {
     public func stop() async {
         if stopping {
             await serviceStatuses.stop()
+            await pricing.stop()
             for work in Array(running.values) { await work.task.value }
             return
         }
         stopping = true
+        pricing.setOnRatesUpdated(nil)
         loop?.cancel()
         loop = nil
         let pending = Array(running.values)
         pending.forEach { $0.task.cancel() }
         await serviceStatuses.stop()
+        await pricing.stop()
         for work in pending { await work.task.value }
         stopping = false
         await publish()
@@ -108,6 +116,23 @@ public actor UsageSampler {
         }
         await publish()
         if request != .due, loop != nil, !stopping { await serviceStatuses.refresh(force: true, now: now) }
+        if !stopping {
+            pricing.scheduleRefreshIfNeeded(reason: request == .user ? .user : .scheduled, now: now)
+        }
+    }
+
+    /// When live pricing refreshes with new rates, local sources re-price immediately from their cached transcript events
+    private func repriceLocalSources() async {
+        guard !stopping else { return }
+        let pricedSourceIDs: Set<String> = ["claude.local-transcripts.v1", "codex.local-transcripts.v1"]
+        var marked = false
+        for source in sources where pricedSourceIDs.contains(source.sourceID) {
+            let key = Self.key(source)
+            nextDue[key] = .distantPast
+            if running[key] != nil { membershipDue.insert(key) }
+            marked = true
+        }
+        if marked { await refresh(.due) }
     }
 
     /// Opening the panel re-reads limits older than `age`, so a reset redeemed or credits bought on the provider's page
@@ -328,11 +353,15 @@ public actor UsageSampler {
             let regular = now.addingTimeInterval(Self.wait(afterFailures: failures[key, default: 0], interval: interval))
             // A window that resets before the next regular read gets its fresh numbers just after the reset instead
             let afterReset = nextReset.map { $0.addingTimeInterval(Self.resetGrace) }
-            nextDue[key] = superseded || dueAfterMembershipChange ? now : min(regular, afterReset ?? regular)
+            nextDue[key] = dueAfterMembershipChange ? .distantPast : (superseded ? now : min(regular, afterReset ?? regular))
         case .onDemand:
             // Whatever the outcome, the next read waits for the user. A read past a reset's grace spends that reset
             nextDue[key] = .distantFuture
             unreadResets[key] = unreadReset
+        }
+        if dueAfterMembershipChange, !stopping, !Task.isCancelled {
+            await refresh(.due)
+            return
         }
         await publish()
     }

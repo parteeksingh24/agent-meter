@@ -10,6 +10,7 @@ struct ChartDay: Identifiable, Equatable {
     let start: Date
     /// Nil for a day after today; it is drawn as empty space and has no hover target
     let value: DayValue?
+    let pricing: PricingCoverage?
     let isToday: Bool
 
     var id: Date { start }
@@ -18,6 +19,10 @@ struct ChartDay: Identifiable, Equatable {
     var amount: Decimal? {
         if case .recorded(let amount, _)? = value { return amount }
         return nil
+    }
+
+    var isUnpriced: Bool {
+        amount == nil && pricing.map { $0.pricedTokens == 0 && $0.unpricedTokens > 0 } == true
     }
 
     var isPartial: Bool {
@@ -36,7 +41,8 @@ struct SeriesReader {
         self.series = series
         labeler = DayLabeler(timeZoneID: series.descriptor.key.timeZoneID)
         days = series.days.enumerated().map { index, day in
-            ChartDay(index: index, start: day.period.start, value: day.value, isToday: day.period.start <= now && now < day.period.end)
+            ChartDay(index: index, start: day.period.start, value: day.value, pricing: day.pricing,
+                     isToday: day.period.start <= now && now < day.period.end)
         }
     }
 
@@ -84,10 +90,13 @@ struct SeriesReader {
         day.isToday ? "Today" : labeler.full(day.start)
     }
 
-    /// "no data" for a missing day, "0 tokens" for a recorded zero
+    /// "no data" for a missing day, "unpriced" when every token had no listed price, "0 tokens" for a recorded zero
     func valueText(_ day: ChartDay) -> String {
-        guard let value = day.amount else { return "no data" }
-        let text = Format.seriesValue(value, metric: metric)
+        guard let value = day.amount else { return day.isUnpriced ? "unpriced" : "no data" }
+        var text = Format.seriesValue(value, metric: metric)
+        if case .estimatedCost = metric, let coverage = Format.pricingCoverage(day.pricing) {
+            text += " · \(coverage)"
+        }
         return day.isPartial && !isPartialThroughout ? "\(text), partial" : text
     }
 

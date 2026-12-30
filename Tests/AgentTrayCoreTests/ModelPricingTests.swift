@@ -91,9 +91,135 @@ struct ModelPricingTests {
         let loaded = ModelPricing.load(bundle: bundle)
         #expect(loaded.isAvailable)
         #expect(loaded.rates(provider: "anthropic", model: "claude-opus-5-5") != nil)
+        #expect(loaded.rates(provider: "anthropic", model: "claude-sonnet-4-5")?.input == 3)
+        #expect(loaded.rates(provider: "anthropic", model: "claude-opus-5-6")?.input == 4)
+        #expect(loaded.rates(provider: "anthropic", model: "claude-sonnet-5-6")?.input == 2)
+        #expect(loaded.rates(provider: "anthropic", model: "claude-fable-5-2")?.input == 8)
+        #expect(loaded.rates(provider: "openai", model: "gpt-6.3-astra")?.input == 8)
+        #expect(loaded.rates(provider: "openai", model: "gpt-6.2-sol")?.input == 2)
+        #expect(loaded.rates(provider: "openai", model: "gpt-6.1-terra")?.input == 1)
+        #expect(loaded.rates(provider: "openai", model: "gpt-5.6")?.input == 5)
+        #expect(loaded.rates(provider: "openai", model: "gpt-5")?.input == Decimal(string: "1.25"))
         #expect(loaded.rates(provider: "openai", model: "gpt-5-codex") != nil)
+        #expect(loaded.rates(provider: "openai", model: "gpt-5.3-codex-spark") != nil)
+        #expect(loaded.rates(provider: "openai", model: "o3") != nil)
         #expect(!ModelPricing.load(bundle: nil).isAvailable)
         #expect(ModelPricing.load(bundle: nil).rates(provider: "anthropic", model: "claude-opus-5-5") == nil)
+    }
+
+    @Test("Context-length tiers apply to single requests exceeding the threshold, not multi-response aggregates")
+    func contextTiers() throws {
+        let snapshot = """
+        {"providers": {
+          "openai": {
+            "gpt-6.3-astra": {
+              "input": 8, "output": 40, "cache_read": 0.4, "cache_write": 10,
+              "tiers": [{"threshold": 272000, "input": 16, "output": 60, "cache_read": 0.8, "cache_write": 20}]
+            }
+          }
+        }}
+        """
+        let tiered = try ModelPricing(snapshot: Data(snapshot.utf8))
+        let rates = try #require(tiered.rates(provider: "openai", model: "gpt-6.3-astra"))
+        let shortReq = try #require(TokenBreakdown(input: 100_000, output: 10_000, cacheRead: 172_000))
+        // Exactly 272,000 prompt tokens stays on base rates: 0.8 + 0.4 + 0.0688 = 1.2688
+        #expect(rates.cost(shortReq, perRequest: true) == Decimal(string: "1.2688"))
+        let longReq = try #require(TokenBreakdown(input: 100_000, output: 10_000, cacheRead: 200_000))
+        // 300,000 prompt tokens uses tier rates: 1.6 + 0.6 + 0.16 = 2.36
+        #expect(rates.cost(longReq, perRequest: true) == Decimal(string: "2.36"))
+        // Multi-response aggregate with the same counts stays on base rates: 0.8 + 0.4 + 0.08 = 1.28
+        #expect(rates.cost(longReq, perRequest: false) == Decimal(string: "1.28"))
+    }
+
+    @Test("Live models.dev catalog validates, caches with ETag, handles 304, and invalidates on bundled update")
+    func liveCatalogLifecycle() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let cacheURL = root.appendingPathComponent("model-pricing-cache.json")
+        let bundled = try ModelPricing(snapshot: Data("""
+        {"commit":"c1","fetched":"2026-10-08","providers":{
+          "anthropic":{"claude-opus-5-5":{"input":4,"output":20},"claude-sonnet-5-5":{"input":2,"output":10},"claude-haiku-5-5":{"input":0.1,"output":0.5},"claude-fable-5-1":{"input":10,"output":50}},
+          "openai":{"gpt-5.1":{"input":1.25,"output":10},"gpt-5.4":{"input":2.5,"output":15},"gpt-5.5":{"input":5,"output":30},"gpt-6-sol":{"input":2,"output":10}}
+        }}
+        """.utf8))
+        let truncatedPayload = Data("""
+        {
+          "anthropic": {"models": {"claude-opus-5-6": {"cost": {"input": 4, "output": 20}}}},
+          "openai": {"models": {"gpt-6.3-astra": {"cost": {"input": 8, "output": 40}}}}
+        }
+        """.utf8)
+        let remotePayload = Data("""
+        {
+          "anthropic": {"models": {
+            "claude-opus-5-6": {"cost": {"input": 4, "output": 20, "cache_read": 0.2, "cache_write": 5}},
+            "claude-sonnet-5-6": {"cost": {"input": 2, "output": 10, "cache_read": 0.1, "cache_write": 2.5}}
+          }},
+          "openai": {"models": {
+            "gpt-6.3-astra": {"cost": {"input": 8, "output": 40, "cache_read": 0.4, "cache_write": 10,
+              "tiers": [{"tier": {"type": "context", "size": 272000}, "input": 16, "output": 60, "cache_read": 0.8, "cache_write": 20}]}},
+            "gpt-6.2-sol": {"cost": {"input": 2, "output": 10, "cache_read": 0.1, "cache_write": 2.5}}
+          }}
+        }
+        """.utf8)
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private var storedRequests: [URLRequest] = []
+            private var storedResponses: [BoundedUsageHTTP.ConditionalResponse]
+            init(_ responses: [BoundedUsageHTTP.ConditionalResponse]) { storedResponses = responses }
+            var requests: [URLRequest] { lock.withLock { storedRequests } }
+            func next(_ request: URLRequest) -> BoundedUsageHTTP.ConditionalResponse {
+                lock.withLock {
+                    storedRequests.append(request)
+                    return storedResponses.removeFirst()
+                }
+            }
+        }
+        let counter = Counter([
+            .ok(data: truncatedPayload, etag: "\"bad\""),
+            .ok(data: remotePayload, etag: "\"v1\""),
+            .notModified(etag: "\"v1\""),
+            .notModified(etag: "\"v1\""),
+        ])
+        let catalog = ModelPricingCatalog(bundled: bundled, cacheURL: cacheURL) { request in
+            counter.next(request)
+        }
+        let t0 = Date(timeIntervalSince1970: 1_800_000_000)
+        // Truncated 1-model payload is rejected against a 4-model baseline, preserving bundled rates
+        #expect(await catalog.refreshIfNeeded(reason: .scheduled, now: t0) == false)
+        #expect(catalog.current.rates(provider: "anthropic", model: "claude-opus-5-5")?.input == 4)
+        // Cooldown blocks immediate retry
+        #expect(await catalog.refreshIfNeeded(reason: .unpricedModel, unpricedModels: ["openai:gpt-6.3-astra"], now: t0.addingTimeInterval(60)) == false)
+        #expect(counter.requests.count == 1)
+        // After 15 min cooldown, valid payload merges over bundled rates and writes 0600 cache
+        #expect(await catalog.refreshIfNeeded(reason: .unpricedModel, unpricedModels: ["openai:gpt-6.3-astra", "openai:gpt-unlisted"], now: t0.addingTimeInterval(900)) == true)
+        #expect(catalog.current.rates(provider: "openai", model: "gpt-6.3-astra")?.contextTiers.first?.threshold == 272_000)
+        #expect(catalog.current.rates(provider: "anthropic", model: "claude-opus-5-5")?.input == 4)
+        let attrs = try FileManager.default.attributesOfItem(atPath: cacheURL.path)
+        #expect((attrs[.posixPermissions] as? NSNumber)?.intValue == 0o600)
+        // Repeating the same already-checked unpriced model does not poll every 15 minutes
+        #expect(await catalog.refreshIfNeeded(reason: .unpricedModel, unpricedModels: ["openai:gpt-unlisted"], now: t0.addingTimeInterval(2_400)) == false)
+        #expect(counter.requests.count == 2)
+        // A newly observed unpriced model triggers one check after the 15-minute cooldown
+        #expect(await catalog.refreshIfNeeded(reason: .unpricedModel, unpricedModels: ["openai:gpt-brand-new"], now: t0.addingTimeInterval(2_400)) == false)
+        #expect(counter.requests.count == 3)
+        #expect(counter.requests.last?.value(forHTTPHeaderField: "If-None-Match") == "\"v1\"")
+        // After 24h TTL, conditional GET sends If-None-Match and 304 preserves rates without reporting change
+        #expect(await catalog.refreshIfNeeded(reason: .scheduled, now: t0.addingTimeInterval(2_400 + 24 * 3600)) == false)
+        #expect(counter.requests.count == 4)
+        // Reopening with the same bundled commit loads the disk cache and honors its checkedAt cooldown
+        let reopened = ModelPricingCatalog(bundled: bundled, cacheURL: cacheURL) { request in
+            counter.next(request)
+        }
+        #expect(reopened.current.rates(provider: "anthropic", model: "claude-opus-5-6")?.input == 4)
+        #expect(await reopened.refreshIfNeeded(reason: .unpricedModel, unpricedModels: ["openai:gpt-another"], now: t0.addingTimeInterval(2_400 + 24 * 3600 + 60)) == false)
+        #expect(counter.requests.count == 4)
+        // Shipping a newer bundled commit supersedes the older disk cache
+        let newerBundled = try ModelPricing(snapshot: Data(#"{"commit":"c2","fetched":"2026-12-30","providers":{"anthropic":{"claude-opus-5-7":{"input":3,"output":15}},"openai":{"gpt-6.4":{"input":6,"output":30}}}}"#.utf8))
+        let upgraded = ModelPricingCatalog(bundled: newerBundled, cacheURL: cacheURL, fetcher: nil)
+        #expect(upgraded.current.rates(provider: "anthropic", model: "claude-opus-5-7")?.input == 3)
+        #expect(upgraded.current.rates(provider: "anthropic", model: "claude-opus-5-6") == nil)
+        #expect(!ModelPricing.isRealModel("<synthetic>"))
+        #expect(ModelPricing.isRealModel("claude-opus-5-6"))
     }
 
     @Test("A valid empty snapshot is available but malformed JSON or schema is unavailable", arguments: [

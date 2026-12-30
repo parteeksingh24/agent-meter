@@ -377,7 +377,7 @@ On October 14, 2026, Claude Code 2.1.299 was run without a terminal in an empty 
 
 ## Estimated cost
 
-Claude Code and Codex each add an "Estimated cost · This machine" series beside their local token series. Its caption reads "at API rates", and adds "92% priced" while some of the range's tokens have no price.
+Claude Code and Codex each add an "Estimated cost · This machine" series beside their local token series. Its caption reads "at API rates", and adds "92% priced" (or "<1% priced" for a positive sliver under 1%, never "0% priced") while some of the range's tokens have no price. Positive totals and day values below one cent read "<$0.01" rather than rounding to "$0.00".
 
 It is an API-equivalent value, not your bill. A subscription, a discount, or included usage changes what you actually pay.
 
@@ -385,13 +385,13 @@ It is an API-equivalent value, not your bill. A subscription, a discount, or inc
 
 Agent Meter prices each completed response or turn at the model's USD list rates per million tokens.
 
-Uncached input, output, cache reads, and cache writes each use their own rate. A cache rate the snapshot omits uses the input rate.
+Uncached input, output, cache reads, and cache writes each use their own rate. A cache rate the snapshot omits uses the input rate. Single-request events (Claude assistant responses and Codex `token_usage_record` responses) apply context-length tiers when models.dev defines them (such as OpenAI's >272k tier or Claude Haiku 5.5's >100k tier), based on the request's total input tokens including cache. Multi-response aggregates stay on base rates.
 
 ### Claude cache writes
 
 Claude reports `input_tokens`, `cache_read_input_tokens`, and `cache_creation_input_tokens` separately, and `message.model` names the model. `cache_creation_input_tokens` is the sum of `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`.
 
-Anthropic's [prompt caching guide](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), checked October 8, 2026, says "5-minute cache write tokens are 1.25 times the base input tokens price" and "1-hour cache write tokens are 2 times the base input tokens price". 5-minute writes use the snapshot's `cache_write` rate, and 1-hour writes use twice the input rate, which models.dev does not list.
+Anthropic's [prompt caching guide](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), checked December 30, 2026, says "5-minute cache write tokens are 1.25 times the base input tokens price" and "1-hour cache write tokens are 2 times the base input tokens price". 5-minute writes use the snapshot's `cache_write` rate, and 1-hour writes use twice the active input rate, which models.dev does not list.
 
 On the checked machine's last 30 days, 1-hour writes were 106.9M of 297.2M cache-write tokens, and pricing them as 5-minute writes undercounted the estimate by 6.7%.
 
@@ -399,49 +399,47 @@ On the checked machine's last 30 days, 1-hour writes were 106.9M of 297.2M cache
 
 Codex `input_tokens` already include `cached_input_tokens`, and `output_tokens` include reasoning, as in Codex 0.160.1's `TokenUsage::non_cached_input`. `cache_write_input_tokens` also comes from the Responses API's `input_tokens_details`, so it is inside `input_tokens` too and uses the cache-write rate. Uncached input is what remains.
 
-The checked transcripts reported no cache writes. The turn's model comes from its `turn_context`.
+When a session writes top-level `token_usage_record` entries, Agent Meter reads each per-response `usage`, `model`, `response_id`, and `timestamp` directly, capturing compaction responses and aborted turns without double-counting cumulative `task_complete` records. Older sessions without `token_usage_record` fall back to `turn_context` + `token_count` cumulative deltas flushed on `task_complete` and `turn_aborted`.
 
-Codex running totals are split into per-category deltas. These sum to the old total delta while each category only grows.
-
-A context-window reset (`fill_to_context_window`) zeroes the counters. The scan then ignores the session's totals until their sum passes the old high point, so the old and new deltas both undercount the tokens used since the reset.
-
-Past that point, a category still below its old value adds nothing, so the per-category sum can then exceed the old single delta.
+For legacy cumulative sessions, a context-window reset (`fill_to_context_window`) zeroes the counters. The scan then ignores the session's totals until their sum passes the old high point, so the old and new deltas both undercount the tokens used since the reset. Past that point, a category still below its old value adds nothing, so the per-category sum can then exceed the old single delta.
 
 ### Unmodeled pricing
 
-Every request uses the model's base rates. Long-context tiers, fast modes, and batch discounts are not modeled.
+Subscriptions, discounts, batch pricing, and fast/priority service tiers are not modeled.
 
 ### Missing prices and revisions
 
-A day whose tokens all come from unpriced models has no reported cost value, so it reads as missing, never as $0. A completed scan with a valid pricing snapshot replaces any older estimate for that day with explicit unpriced coverage.
+A day whose tokens all come from unpriced models has no reported cost value, so it reads as missing, never as $0, and chart tooltips label it "unpriced" rather than "no data". A completed day scan with a valid pricing snapshot replaces any older estimate for that day with explicit unpriced coverage.
 
-The stored revision prevents older results from restoring it. An incomplete all-unpriced scan or an unreadable scan preserves the last-good estimate.
+The stored revision prevents older results from restoring it. An incomplete scan preserves the last-good estimate for days at or before the newest incomplete file and never writes a quiet-$0 row for incomplete days. Days strictly after every incomplete file update normally.
 
-A day without tokens and a known zero-rate model remain recorded $0 values.
+A day without tokens and a known zero-rate model remain recorded $0 values. In the UI, a recorded $0 with zero priced tokens while the companion token series is positive reads as "unpriced", never "$0.00".
 
 ### Pricing coverage and model lookup
 
-A model the snapshot does not list is unpriced. Its tokens are counted, never guessed.
+A model the catalog does not list is unpriced. Its tokens are counted, never guessed.
 
-Each day's cost record carries `PricingCoverage`, its priced and unpriced token counts, and `RecordedTotal.pricing` sums them over the recorded days in a range. Its `pricedShare` is priced tokens over all tokens. `ModelPricing` in `AgentTrayCore` owns the lookup:
+Each day's cost record carries `PricingCoverage`, its priced and unpriced token counts, and `RecordedTotal.pricing` sums them over all days in a range (including explicitly unpriced missing days). Its `pricedShare` is priced tokens over all tokens. `ModelPricing` in `AgentTrayCore` owns the lookup:
 
 1. Lowercase and trim the id, and drop a bracketed variant such as `[1m]`.
 2. Use an exact match under the provider: `anthropic` for Claude Code, `openai` for Codex.
 3. Otherwise use an explicit alias. Each alias cites the provider's price for the transcript's id. Dates and other suffixes are never stripped generically.
 
-### Bundled snapshot
+### Bundled snapshot and live refresh
 
-The prices come from `Sources/AgentTrayCore/Resources/model-pricing.json`. It is a pruned [models.dev](https://models.dev) snapshot with only the `anthropic` and `openai` providers and only their rate fields.
+The bundled fallback prices come from `Sources/AgentTrayCore/Resources/model-pricing.json`. It is a pruned [models.dev](https://models.dev) snapshot with only the `anthropic` and `openai` providers and only their rate and context-tier fields.
 
 Its header records the source, the `dev` branch commit when fetched, the fetch date, and the MIT license. The site does not say which commit built `api.json`, so the commit is the closest record.
 
-Run `./scripts/update-model-pricing.sh` to refresh it, then review the diff and run the tests. The app reads the snapshot from `AgentTray_AgentTrayCore.bundle` in its Resources.
+At runtime, `ModelPricingCatalog` refreshes `https://models.dev/api.json` with an ephemeral session (no cookies, no credentials, no redirects, 16 MiB cap, 20-second timeout) using `If-None-Match` ETag validation on a 24-hour TTL, with a 15-minute cooldown when a local scan sees a previously unchecked unlisted real model (each checked model ID is skipped until the 24-hour TTL resets or rates change) and a 5-minute cooldown on manual Refresh. A remote payload is accepted only when both `anthropic` and `openai` pass plausibility validation against the bundled baseline; accepted rates merge over the active catalog so upstream removals never drop historical models, and the pruned result is cached atomically at mode `0600` in `model-pricing-cache.json` beside `usage.sqlite`. Shipping a newer bundled snapshot commit supersedes an older cache. When updated rates arrive, local transcript collectors re-price immediately from their in-memory caches. Network failures keep the last valid rates silently. Tests and offline stores use `ModelPricingCatalog.offline`.
+
+Run `./scripts/update-model-pricing.sh` to refresh the bundled snapshot, then review the diff and run the tests. The app reads the snapshot from `AgentTray_AgentTrayCore.bundle` in its Resources.
 
 A missing, unreadable, or invalid snapshot withholds cost updates while token collection continues, preserving last-good estimates. A valid snapshot without a matching model instead establishes unpriced tokens. `./scripts/verify.sh` checks that the packaged app contains the bundle.
 
 ### Grok cost
 
-Grok's estimated cost is the Grok CLI's own figure from its transcripts, not this snapshot, so its chart has no "at API rates" caption.
+Grok's estimated cost is the Grok CLI's own figure from its transcripts, not this snapshot, so its chart has no "at API rates" caption. Completed turn deduplication prefers `_meta.eventId` over `prompt_id` so restarted prompt counters in one session do not collide, while forked turns still deduplicate by prompt and totals fingerprint.
 
 ## Usage pages
 
@@ -637,11 +635,11 @@ The nullable `utilization` field is a percentage. Agent Meter derives both money
 
 ### Local transcript scans
 
-Local transcript scans cover the longest chart range, 30 days. For Claude Code and Codex, scans read the newest files first, cap each pass at 1 GiB of new bytes, reuse unchanged files, resume growing files where the last pass stopped, reread files rewritten in place from the start, and skip records over 1 MiB and unterminated trailing lines. A day is reported only after every file that could hold its records has been read, so a first scan shows recent days first and fills older days on later passes.
+Local transcript scans cover the longest chart range, 30 days. For Claude Code and Codex, scans read the newest files first, cap each pass at 1 GiB of new bytes, reuse unchanged files, resume growing files where the last pass stopped, reread files rewritten in place from the start, skip oversized (>1 MiB) non-usage lines (such as base64 user blobs, `api-request-blob`, `response_item`, `compacted`, and `event_msg` `item_completed`) without marking the scan incomplete, and mark a file incomplete only when an oversized usage-capable record or unterminated trailing line occurs. A day is reported only after every file that could hold its records has been read, so a first scan shows recent days first and fills older days on later passes.
 
 For Grok, `GrokLocalUsageSource` enumerates `updates.jsonl` files in sorted path order, caps each file at 32 MiB, caches parsed 30-day records by inode/size/modification time, rereads changed files in full, and processes trailing data. When any file read or parse fails, Grok withholds daily batch replacements so existing stored daily totals stay intact.
 
-Every local day, including today, is marked partial. Codex counts a turn after its `task_complete` event, so a running turn appears once it finishes.
+Every local day, including today, is marked partial. Modern Codex sessions emit per-response `token_usage_record` entries counted immediately as each response lands; older sessions without response records fall back to counting turns on `task_complete` and `turn_aborted`.
 
 Its `input_tokens` already include `cached_input_tokens`, so input plus output is the cache-inclusive total. Codex account buckets also remain partial because their reporting timezone and posting guarantees are unspecified.
 

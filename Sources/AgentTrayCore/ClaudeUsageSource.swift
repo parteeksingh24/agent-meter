@@ -335,14 +335,17 @@ public struct ClaudeLocalUsageSource: UsageSource {
     private let home: URL
     private let timeZoneID: String
     private let configurationSupported: Bool
+    private let pricing: ModelPricingCatalog
     private let cache = LocalTranscriptCache<Void>()
     var scanBudget = LocalTranscriptReader.passBudget
 
-    public init(environment: [String: String] = ProcessInfo.processInfo.environment, timeZoneID: String = TimeZone.current.identifier) {
+    public init(environment: [String: String] = ProcessInfo.processInfo.environment, timeZoneID: String = TimeZone.current.identifier,
+                pricing: ModelPricingCatalog = .offline) {
         home = CLIUsageSupport.home(environment, key: "CLAUDE_CONFIG_DIR", folder: ".claude")
         connection = CLIUsageSupport.connection(provider: .claude, home: home, local: true)
         self.timeZoneID = timeZoneID
         configurationSupported = CLIUsageSupport.supportedHome(environment, key: "CLAUDE_CONFIG_DIR")
+        self.pricing = pricing
     }
 
     public func resolveIdentity() async throws -> SourceIdentity {
@@ -356,12 +359,22 @@ public struct ClaudeLocalUsageSource: UsageSource {
         let since = try LocalTranscriptReader.window(now: now, timeZoneID: timeZoneID)
         let (cache, budget) = (cache, scanBudget)
         let scan = try await CLIUsageSupport.utilityScan {
-            try LocalTranscriptReader.scan(roots: [root], since: since, budget: budget, cache: cache, initial: ()) { line, _ in
+            try LocalTranscriptReader.scan(roots: [root], since: since, budget: budget, cache: cache, initial: (),
+                                           couldCarryUsage: Self.couldCarryUsage) { line, _ in
                 line.range(of: Data("\"usage\"".utf8)) != nil ? Self.event(line) : nil
             }
         }
         return SourceCollection(daily: try scan.batches(provider: .claude, scope: scope, sourceID: sourceID, timeZoneID: timeZoneID, now: now,
-                                                        pricedAs: "anthropic"))
+                                                        pricedAs: "anthropic", pricing: pricing.current) { models in
+            pricing.noteUnpricedModels(models, now: now)
+        })
+    }
+
+    /// Oversized Claude lines in practice are `api-request-blob` and `user` payloads carrying images or file dumps.
+    /// Only an oversized `assistant` line (or an unrecognized prefix) can drop usage data
+    static func couldCarryUsage(_ prefix: Data) -> Bool {
+        guard let type = LocalTranscriptReader.jsonLineTypes(in: prefix).topLevel else { return true }
+        return type == "assistant"
     }
 
     static func event(_ data: Data) -> LocalTokenEvent? {

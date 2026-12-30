@@ -408,6 +408,8 @@ struct LocalTokenEvent: Sendable {
     /// A session's running total at this event. The day's share is what it adds over the previous event
     var cumulative: TokenBreakdown? = nil
     var baseline = TokenBreakdown()
+    /// True when `tokens` is a single API response, so per-request context-length tiers apply
+    var perRequest = true
 }
 
 struct LocalTranscriptScan: Sendable {
@@ -417,6 +419,8 @@ struct LocalTranscriptScan: Sendable {
     var since: Date
     /// Unread bytes can hold events up to this instant, so days starting at or before it are incomplete
     var unreadThrough: Date?
+    /// Files with genuinely dropped usage records or unterminated lines were modified up to this instant
+    var incompleteThrough: Date?
 
     mutating func add(_ event: LocalTokenEvent) {
         // Assistant blocks and resumed session copies can contain the same completed usage
@@ -430,40 +434,47 @@ struct LocalTranscriptScan: Sendable {
     /// The token series and its estimated cost at `pricing`'s list rates for `pricingProvider`, the models.dev id.
     /// Each day's cost record counts the tokens it could and could not price
     func batches(provider: MeterProvider, scope: UsageScope, sourceID: String, timeZoneID: String, now: Date,
-                 pricedAs pricingProvider: String, pricing: ModelPricing = .bundled) throws -> [DailyBatch] {
+                 pricedAs pricingProvider: String, pricing: ModelPricing = .bundled,
+                 onUnpricedRealModels: ((Set<String>) -> Void)? = nil) throws -> [DailyBatch] {
         guard let zone = TimeZone(identifier: timeZoneID) else { throw UsageError.invalidPeriod }
         var calendar = Calendar(identifier: .gregorian); calendar.timeZone = zone
         struct Day { var tokens: Decimal = 0; var cost: Decimal = 0; var priced: Decimal = 0; var unpriced: Decimal = 0 }
         var days: [Date: Day] = [:]
+        var unpricedRealModels = Set<String>()
 
-        func count(_ tokens: TokenBreakdown, model: String?, at timestamp: Date) {
+        func count(_ tokens: TokenBreakdown, model: String?, perRequest: Bool, at timestamp: Date) {
             let start = calendar.startOfDay(for: timestamp)
             let total = Decimal(tokens.total)
             days[start, default: Day()].tokens += total
             if let rates = model.flatMap({ pricing.rates(provider: pricingProvider, model: $0) }) {
-                days[start]!.cost += rates.cost(tokens)
+                days[start]!.cost += rates.cost(tokens, perRequest: perRequest)
                 days[start]!.priced += total
             } else {
                 days[start]!.unpriced += total
+                if pricing.isAvailable, total > 0, ModelPricing.isRealModel(model), let model {
+                    unpricedRealModels.insert("\(pricingProvider):\(ModelPricing.normalize(model))")
+                }
             }
         }
         for event in events.values where event.cumulative == nil {
-            count(event.tokens, model: event.model, at: event.timestamp)
+            count(event.tokens, model: event.model, perRequest: event.perRequest, at: event.timestamp)
         }
         let sessions = Dictionary(grouping: events.values.filter { $0.sessionID != nil }, by: { $0.sessionID! })
         for completions in sessions.values {
             var previous = TokenBreakdown()
             for event in completions.sorted(by: { $0.cumulative!.total < $1.cumulative!.total }) {
                 let cumulative = event.cumulative!
-                count(cumulative.since(previous.union(event.baseline)), model: event.model, at: event.timestamp)
+                count(cumulative.since(previous.union(event.baseline)), model: event.model, perRequest: event.perRequest, at: event.timestamp)
                 previous = cumulative
             }
         }
+        if !unpricedRealModels.isEmpty { onUnpricedRealModels?(unpricedRealModels) }
         // A covered day without events is a recorded zero; the coverage filter below still withholds unread days
         let calendarDays = try DailyQuery(from: since, through: now, timeZoneID: timeZoneID).periods
         let covered = calendarDays.filter { period in
             period.start >= since && (unreadThrough.map { period.start > $0 } ?? true)
         }
+        let blockedThrough = [unreadThrough, incompleteThrough].compactMap { $0 }.max()
         func series(_ metric: SeriesMetric, _ title: String) -> SeriesDescriptor {
             SeriesDescriptor(key: SeriesKey(provider: provider, scopeID: scope.id, metric: metric, dataset: "local-transcripts", timeZoneID: timeZoneID),
                              scope: scope, sourceID: sourceID, title: title)
@@ -475,8 +486,11 @@ struct LocalTranscriptScan: Sendable {
                        records: covered.compactMap { period in
                            let day = days[period.start] ?? Day()
                            guard pricing.isAvailable else { return nil }
-                           // Only a finished scan can invalidate a last-good estimate with unpriced coverage
-                           guard complete || day.priced > 0 || day.unpriced == 0 else { return nil }
+                           // A day strictly after every genuinely incomplete file is complete on its own.
+                           // Incomplete days withhold cost writes so they cannot replace a last-good estimate with a
+                           // smaller partial total or plant a sticky $0 (0, 0) row
+                           let dayComplete = complete || (blockedThrough.map { period.start > $0 } ?? false)
+                           guard dayComplete else { return nil }
                            return DailyRecord(period: period, value: day.cost, coverage: .partial,
                                               pricing: PricingCoverage(pricedTokens: day.priced, unpricedTokens: day.unpriced))
                        }, scanComplete: complete),
@@ -513,6 +527,7 @@ enum LocalTranscriptReader {
     static let passBudget = 1_024 * 1_024 * 1_024
     private static let fileLimit = 10_000
     private static let lineLimit = 1_024 * 1_024
+    private static let oversizedPrefixLimit = 4_096
 
     private struct TranscriptFile { let url: URL; let identifier: UInt64?; let size: Int; let modified: Date }
 
@@ -521,8 +536,11 @@ enum LocalTranscriptReader {
         try DailyQuery.start(of: .longest, endDay: now, timeZoneID: timeZoneID)
     }
 
-    /// Reads at most `budget` new bytes per pass, newest files first; later passes continue from the cache
+    /// Reads at most `budget` new bytes per pass, newest files first; later passes continue from the cache.
+    /// `couldCarryUsage` classifies the prefix of an oversized (>1 MiB) line so huge non-usage lines (such as base64
+    /// blobs or tool outputs) are skipped without marking the scan incomplete
     static func scan<State>(roots: [URL], since: Date, budget: Int = passBudget, cache: LocalTranscriptCache<State>, initial: State,
+                            couldCarryUsage: (Data) -> Bool = { _ in true },
                             consume: (Data, inout State) -> LocalTokenEvent?) throws -> LocalTranscriptScan {
         var scan = LocalTranscriptScan(since: since)
         var files = try list(roots: roots, since: since, scan: &scan).sorted { $0.modified > $1.modified }
@@ -548,15 +566,18 @@ enum LocalTranscriptReader {
                     entry.headLength = min(file.size, 4_096)
                     entry.headHash = head(file.url, length: entry.headLength)
                 }
-                if try read(file, into: &entry, remaining: &remaining, consume: consume) {
+                if try read(file, into: &entry, remaining: &remaining, couldCarryUsage: couldCarryUsage, consume: consume) {
                     entry.size = file.size; entry.modified = file.modified
                 } else {
                     scan.complete = false
                     scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
                 }
             }
-            // A dropped oversized record or an unterminated trailing line leaves the file partially read
-            if entry.dropped || entry.droppingLine || entry.offset < UInt64(file.size) { scan.complete = false }
+            // A dropped relevant record or an unterminated trailing line leaves this file partially read
+            if entry.dropped || entry.droppingLine || entry.offset < UInt64(file.size) {
+                scan.complete = false
+                scan.incompleteThrough = max(scan.incompleteThrough ?? .distantPast, file.modified)
+            }
             for event in entry.events { scan.add(event) }
             current[file.url.path] = entry
         }
@@ -601,6 +622,7 @@ enum LocalTranscriptReader {
 
     /// Returns true once the bytes present at listing time are consumed; only newline-terminated records are parsed
     private static func read<State>(_ file: TranscriptFile, into entry: inout LocalTranscriptCache<State>.Entry, remaining: inout Int,
+                                    couldCarryUsage: (Data) -> Bool,
                                     consume: (Data, inout State) -> LocalTokenEvent?) throws -> Bool {
         guard remaining > 0, let handle = try? FileHandle(forReadingFrom: file.url) else { return false }
         defer { try? handle.close() }
@@ -619,7 +641,14 @@ enum LocalTranscriptReader {
                 let end = newline ?? chunk.endIndex
                 if !entry.droppingLine {
                     if buffer.count + end - lineStart > lineLimit {
-                        buffer.removeAll(keepingCapacity: true); entry.droppingLine = true; entry.dropped = true
+                        var prefix = Data(buffer.prefix(oversizedPrefixLimit))
+                        if prefix.count < oversizedPrefixLimit {
+                            let needed = min(oversizedPrefixLimit - prefix.count, end - lineStart)
+                            prefix.append(contentsOf: chunk[lineStart..<(lineStart + needed)])
+                        }
+                        buffer.removeAll(keepingCapacity: true)
+                        entry.droppingLine = true
+                        if couldCarryUsage(prefix) { entry.dropped = true }
                     } else { buffer.append(contentsOf: chunk[lineStart..<end]) }
                 }
                 guard let newline else { break }
@@ -633,6 +662,67 @@ enum LocalTranscriptReader {
             if entry.droppingLine { entry.offset = position }
         }
         return position >= UInt64(file.size)
+    }
+
+    /// Reads the top-level `"type"` and nested `"payload"."type"` string values from a JSON line prefix without
+    /// decoding the whole line. Ignores deeper `"type"` keys and returns nil for any field not found, so callers fail safe
+    static func jsonLineTypes(in prefix: Data) -> (topLevel: String?, payload: String?) {
+        let bytes = Array(prefix)
+        var i = 0
+        var depth = 0
+        var inPayload = false
+        var topLevel: String?
+        var payloadType: String?
+        func skipWhitespace() {
+            while i < bytes.count, bytes[i] == 32 || bytes[i] == 9 || bytes[i] == 10 || bytes[i] == 13 { i += 1 }
+        }
+        func readString() -> String? {
+            guard i < bytes.count, bytes[i] == 34 else { return nil }
+            i += 1
+            let start = i
+            var escaped = false
+            while i < bytes.count {
+                let b = bytes[i]
+                if escaped { escaped = false; i += 1; continue }
+                if b == 92 { escaped = true; i += 1; continue }
+                if b == 34 {
+                    let result = String(decoding: bytes[start..<i], as: UTF8.self)
+                    i += 1
+                    return result
+                }
+                i += 1
+            }
+            return nil
+        }
+        while i < bytes.count {
+            let b = bytes[i]
+            if b == 123 || b == 91 { // '{' or '['
+                depth += 1; i += 1
+            } else if b == 125 || b == 93 { // '}' or ']'
+                if b == 125 && depth == 2 && inPayload { inPayload = false }
+                depth = max(0, depth - 1); i += 1
+            } else if b == 34 { // '"'
+                guard let key = readString() else { break }
+                if depth == 1 || (depth == 2 && inPayload) {
+                    skipWhitespace()
+                    if i < bytes.count, bytes[i] == 58 { // ':'
+                        i += 1
+                        skipWhitespace()
+                        if depth == 1, key == "type", topLevel == nil, i < bytes.count, bytes[i] == 34 {
+                            topLevel = readString()
+                        } else if depth == 1, key == "payload", i < bytes.count, bytes[i] == 123 {
+                            depth += 1; inPayload = true; i += 1
+                        } else if depth == 2, inPayload, key == "type", payloadType == nil, i < bytes.count, bytes[i] == 34 {
+                            payloadType = readString()
+                        }
+                    }
+                }
+            } else {
+                i += 1
+            }
+            if topLevel != nil && payloadType != nil { break }
+        }
+        return (topLevel, payloadType)
     }
 
     static func identity(connection: ProviderConnection, home: URL) -> SourceIdentity {

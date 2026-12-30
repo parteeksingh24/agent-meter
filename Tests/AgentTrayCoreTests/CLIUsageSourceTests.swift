@@ -507,8 +507,6 @@ struct CLIUsageSourceTests {
                                                          metric: .tokens(.inputOutputIncludingCache),
                                                          dataset: "local-transcripts", timeZoneID: "UTC"),
                                           scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
-        await sampler.start()
-        defer { Task { await sampler.stop() } }
         let expectedKey = "\(source.connection.id):\(source.sourceID)"
         let updates = sampler.updates
         let recorder = Task { () -> (sawBackfill: Bool, backfillBlockedRefresh: Bool, endedClean: Bool) in
@@ -525,6 +523,8 @@ struct CLIUsageSourceTests {
             }
             return (sawBackfill, backfillBlockedRefresh, !lastBackfilling)
         }
+        await sampler.start()
+        defer { Task { await sampler.stop() } }
         let query = try DailyQuery(endDay: now, range: .seven, timeZoneID: "UTC")
         var total: Decimal = 0
         for _ in 0..<40 {
@@ -540,6 +540,34 @@ struct CLIUsageSourceTests {
         #expect(recorded.sawBackfill)
         #expect(!recorded.backfillBlockedRefresh)
         #expect(recorded.endedClean)
+    }
+
+    @Test("A manual refresh that finishes a pending backfill clears the backfilling state")
+    func manualRefreshClearsPendingBackfill() async throws {
+        actor TwoPassSource: UsageSource {
+            nonisolated let connection = ProviderConnection(id: "codex-local", provider: .codex, title: "Codex")
+            nonisolated let sourceID = "codex.local-transcripts.v1"
+            nonisolated let refreshPolicy: RefreshPolicy = .scheduled(every: 900)
+            private var pass = 0
+            func resolveIdentity() async throws -> SourceIdentity {
+                SourceIdentity(connection: connection, scopes: [UsageScope(id: "host", kind: .machine, label: "This machine")])
+            }
+            func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection {
+                pass += 1
+                return SourceCollection(hasMoreBackfill: pass == 1)
+            }
+        }
+        let source = TwoPassSource()
+        let sampler = UsageSampler(database: try UsageDatabase(), sources: [source])
+        let key = "\(source.connection.id):\(source.sourceID)"
+        var states = sampler.updates.makeAsyncIterator()
+        let start = Date(timeIntervalSince1970: 1_790_000_000)
+        await sampler.refresh(now: start)
+        await sampler.waitForIdle()
+        #expect(await states.next()?.backfillingSources == [key])
+        await sampler.refresh(.user, now: start.addingTimeInterval(0.1))
+        await sampler.waitForIdle()
+        #expect(await states.next()?.backfillingSources.isEmpty == true)
     }
 
     @Test("Local history records covered quiet days as zero and leaves unread or out-of-window days absent, never zero")

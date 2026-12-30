@@ -125,7 +125,8 @@ public actor UsageSampler {
             case (.afterWake, .onDemand): false
             }
             guard running[key] == nil, wanted else { continue }
-            let isBackfill = request == .due && backfillPending.remove(key) != nil
+            let wasBackfillPending = backfillPending.remove(key) != nil
+            let isBackfill = request == .due && wasBackfillPending
             started.append(source.connection.provider.rawValue + "/" + source.sourceID)
             launch(source, key: key, now: now, isBackfill: isBackfill)
         }
@@ -257,6 +258,7 @@ public actor UsageSampler {
 
     private func launch(_ source: any UsageSource, key: String, now: Date, isBackfill: Bool = false) {
         let id = UUID()
+        backfillPending.remove(key)
         lastLaunched[key] = now
         let task = Task { [weak self] in
             guard let self else { return }

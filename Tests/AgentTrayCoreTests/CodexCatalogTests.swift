@@ -270,7 +270,7 @@ struct CodexCatalogTests {
             if await inventory.waiting { break }
             try await Task.sleep(for: .milliseconds(5))
         }
-        #expect(await inventory.waiting)
+        try #require(await inventory.waiting)
         let disable = Task { try await catalog.setEnabled(false, for: id) }
         let rename = Task { try await catalog.setDisplayName("Kept", for: id) }
         await inventory.release()

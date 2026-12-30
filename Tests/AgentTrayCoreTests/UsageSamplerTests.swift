@@ -439,19 +439,28 @@ private actor HeldCollectionSource: UsageSource {
     nonisolated let connection = ProviderConnection(id: "held", provider: .codex, title: "Codex")
     nonisolated let sourceID: String
     private var waiters: [Int: CheckedContinuation<Void, Never>] = [:]
+    private var released: Set<Int> = []
     private(set) var calls = 0
     private(set) var cancellations = 0
     init(_ id: String) { sourceID = id }
     private func cancelled() { cancellations += 1 }
-    func release(_ index: Int) { waiters.removeValue(forKey: index)?.resume() }
+    func isWaiting(_ index: Int) -> Bool { waiters[index] != nil }
+    func release(_ index: Int) {
+        if let waiter = waiters.removeValue(forKey: index) { waiter.resume() }
+        else { released.insert(index) }
+    }
     func resolveIdentity() async throws -> SourceIdentity {
         SourceIdentity(connection: connection, scopes: [UsageScope(id: "account", kind: .account, label: "Account")])
     }
     func collect(identity: SourceIdentity, now: Date) async throws -> SourceCollection {
         calls += 1
         let index = calls
+        if released.remove(index) != nil { return SourceCollection() }
         await withTaskCancellationHandler {
-            await withCheckedContinuation { waiters[index] = $0 }
+            await withCheckedContinuation { continuation in
+                if released.remove(index) != nil { continuation.resume() }
+                else { waiters[index] = continuation }
+            }
         } onCancel: { Task { await self.cancelled() } }
         return SourceCollection()
     }
@@ -472,7 +481,7 @@ private func eventually(_ predicate: () async -> Bool) async throws {
     let b = HeldCollectionSource("b")
     let sampler = UsageSampler(database: db, sources: [a, b])
     await sampler.refresh(.user)
-    try await eventually { let ac = await a.calls; let bc = await b.calls; return ac == 1 && bc == 1 }
+    try await eventually { let aw = await a.isWaiting(1); let bw = await b.isWaiting(1); return aw && bw }
     let stopping = Task { await sampler.stop() }
     try await eventually { let ac = await a.cancellations; let bc = await b.cancellations; return ac == 1 && bc == 1 }
     await a.release(1)
@@ -484,7 +493,7 @@ private func eventually(_ predicate: () async -> Bool) async throws {
     await b.release(1)
     await stopping.value
     await sampler.refresh(.user)
-    try await eventually { let ac = await a.calls; let bc = await b.calls; return ac == 2 && bc == 2 }
+    try await eventually { let aw = await a.isWaiting(2); let bw = await b.isWaiting(2); return aw && bw }
     await sampler.refresh(.user)
     #expect(await a.calls == 2)
     await a.release(2)
@@ -509,7 +518,7 @@ private func settledHeldSampler(start: Date) async throws -> (HeldCollectionSour
     let sampler = UsageSampler(database: try UsageDatabase(), sources: [source])
     let (recorder, consumer) = record(sampler)
     await sampler.refresh(now: start)
-    try await eventually { await source.calls == 1 }
+    try await eventually { await source.isWaiting(1) }
     await source.release(1)
     await sampler.waitForIdle()
     try await eventually { await recorder.states.last.map { !$0.refreshing && !$0.snapshots.isEmpty } ?? false }
@@ -527,6 +536,7 @@ private func settledHeldSampler(start: Date) async throws -> (HeldCollectionSour
     await sampler.refresh(.user, now: start)
     try await eventually { await recorder.states.last?.refreshing == true }
     #expect(await recorder.states.dropFirst(settled).map(\.refreshing) == [true])
+    try await eventually { await source.isWaiting(2) }
     await source.release(2)
     await sampler.waitForIdle()
 }
@@ -559,6 +569,7 @@ private func settledHeldSampler(start: Date) async throws -> (HeldCollectionSour
     // The same clock reading rewrites identical source status, so only the flag can change
     await sampler.refresh(.user, now: start)
     try await eventually { await recorder.states.last?.refreshing == true }
+    try await eventually { await source.isWaiting(2) }
     await source.release(2)
     await sampler.waitForIdle()
     try await eventually { await recorder.states.last?.refreshing == false }

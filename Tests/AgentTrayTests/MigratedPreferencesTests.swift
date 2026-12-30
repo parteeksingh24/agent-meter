@@ -72,6 +72,7 @@ func developmentRuntimeDisablesExport() async throws {
         sources: [Local(.codex)],
         accountEnvironment: ["HOME": root.path],
         accountProviders: [],
+        pricing: .offline,
         export: UsageExportFile(url: sentinel, accounts: [.codex: "codex-local"])
     )
     store.startOffline()

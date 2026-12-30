@@ -264,6 +264,20 @@ struct ActivityView: View {
         }
     }
 
+    /// Header caption ordering: scope, active backfill status ("reading older days"), partial pricing coverage, day basis
+    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
+        [scope, backfilling ? "reading older days" : nil, coverage, dayBasis]
+            .compactMap { $0 }
+            .filter { !$0.isEmpty }
+            .joined(separator: " · ")
+    }
+
+    /// VoiceOver text for the range readout, appending "reading older days" while a cold backfill is still running
+    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool) -> String {
+        let base = presentation.caption.isEmpty ? presentation.text : "\(presentation.text) \(presentation.caption)"
+        return backfilling ? "\(base), reading older days" : base
+    }
+
     /// The range total, with the range Select beside it. A miss keeps the line's height.
     /// The figure groups its own words. The Select stays its own control.
     private func readout(_ descriptor: SeriesDescriptor) -> some View {
@@ -272,6 +286,7 @@ struct ActivityView: View {
         let presentation = Self.readoutPresentation(metric: descriptor.key.metric, rateBasis: descriptor.rateBasis,
                                                      loaded: series != nil, amount: evidence?.amount, pricing: evidence?.pricing,
                                                      tokenAmount: tokenAmount(matching: descriptor))
+        let backfilling = store.isBackfilling(descriptor)
         return HStack(alignment: .bottom) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(presentation.text)
@@ -287,7 +302,8 @@ struct ActivityView: View {
                 }
             }
             .opacity(presentation.hidden ? 0 : 1)
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling)))
             .accessibilityHidden(presentation.hidden)
             Spacer(minLength: Theme.Spacing.s)
             SelectField(
@@ -305,10 +321,13 @@ struct ActivityView: View {
     }
 
     private func header(_ descriptor: SeriesDescriptor) -> some View {
-        HStack(spacing: Theme.Spacing.xs) {
+        let backfilling = store.isBackfilling(descriptor)
+        return HStack(spacing: Theme.Spacing.xs) {
             if mode == .providers {
                 let heading = Self.historyHeading(mode: mode, descriptor: descriptor, machine: machineSeries)
-                SectionTitle(title: heading.title, caption: heading.caption)
+                let anyBackfilling = ([machineSeries].compactMap { $0 } + peers).contains { store.isBackfilling($0) }
+                let providersCaption = Self.headerCaption(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
+                SectionTitle(title: heading.title, caption: providersCaption)
             } else if unitSeries.count > 1 {
                 let sharedScope = Set(unitSeries.map(\.scopeLabel)).count == 1
                 SelectField(
@@ -316,10 +335,16 @@ struct ActivityView: View {
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption([sharedScope ? descriptor.scopeLabel : nil, coverageNote(descriptor), descriptor.dayBasis].compactMap { $0 }.joined(separator: " · "))
+                caption(Self.headerCaption(scope: sharedScope ? descriptor.scopeLabel : nil,
+                                           backfilling: backfilling,
+                                           coverage: coverageNote(descriptor),
+                                           dayBasis: descriptor.dayBasis))
             } else {
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: [descriptor.scopeLabel, coverageNote(descriptor), descriptor.dayBasis].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                             caption: Self.headerCaption(scope: descriptor.scopeLabel,
+                                                         backfilling: backfilling,
+                                                         coverage: coverageNote(descriptor),
+                                                         dayBasis: descriptor.dayBasis))
             }
             Spacer(minLength: 0)
         }

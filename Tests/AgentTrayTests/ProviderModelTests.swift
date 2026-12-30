@@ -259,6 +259,14 @@ struct DetailShapeTests {
         #expect(reader.valueText(reader.days[1]) == "unpriced")
         #expect(reader.summary.contains("1 day unpriced"))
 
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% priced", dayBasis: "UTC days") == "This machine · 92% priced · UTC days")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "UTC days") == "This machine · reading older days · 92% priced · UTC days")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: nil, dayBasis: nil) == "This machine · reading older days")
+        let backfillingReadout = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
+                                                                  loaded: true, amount: Decimal(string: "3363.15")!, pricing: priced, tokenAmount: 100)
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true) == "$3,363.15 at API rates, reading older days")
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: false) == "$3,363.15 at API rates")
+
         let omitted = ActivityView.estimateEvidence(days: [
             UsageDay(period: missingDay, value: .missing, pricing: nil),
         ])

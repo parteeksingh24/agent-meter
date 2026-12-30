@@ -3,11 +3,10 @@ import Foundation
 @testable import AgentTrayCore
 
 extension UsageStore {
-    /// Starts sampling without polling live vendor status or pricing feeds during tests
+    /// Starts sampling without polling live vendor status during tests (test stores default to `ModelPricingCatalog.offline`)
     @MainActor
     func startOffline() {
         showServiceStatus(false)
-        sampler.pricing.setEnabled(false)
         start()
     }
 }

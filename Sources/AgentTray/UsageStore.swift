@@ -50,6 +50,7 @@ final class UsageStore: ObservableObject {
     @Published private(set) var snapshots: [ProviderSnapshot] = []
     @Published private(set) var refreshing = false
     @Published private(set) var storageFailed = false
+    @Published private(set) var backfillingSources: Set<String> = []
     @Published private(set) var revision = 0
     @Published private(set) var signIns: [RowID: SignIn] = [:] {
         didSet { reconcileCancelling() }
@@ -117,6 +118,14 @@ final class UsageStore: ObservableObject {
         }
     }
 
+    func isBackfilling(_ descriptor: SeriesDescriptor) -> Bool {
+        guard !backfillingSources.isEmpty else { return false }
+        return snapshots.contains { snapshot in
+            backfillingSources.contains("\(snapshot.connection.id):\(descriptor.sourceID)")
+                && snapshot.series.contains { $0.key == descriptor.key }
+        }
+    }
+
     func start() {
         guard subscription == nil else { return }
         let stream = sampler.updates
@@ -143,6 +152,9 @@ final class UsageStore: ObservableObject {
                 }
                 refreshing = state.refreshing
                 storageFailed = state.storageFailed
+                if backfillingSources != state.backfillingSources {
+                    backfillingSources = state.backfillingSources
+                }
             }
         }
         // The monitor's stream allows one consumer, and this is it

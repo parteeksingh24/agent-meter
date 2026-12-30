@@ -16,6 +16,15 @@ public struct UsageRuntimeState: Equatable, Sendable {
     public let snapshots: [ProviderSnapshot]
     public let refreshing: Bool
     public let storageFailed: Bool
+    /// `connectionID:sourceID` keys currently continuing a multi-GB local transcript backfill in the background
+    public let backfillingSources: Set<String>
+
+    public init(snapshots: [ProviderSnapshot], refreshing: Bool, storageFailed: Bool, backfillingSources: Set<String> = []) {
+        self.snapshots = snapshots
+        self.refreshing = refreshing
+        self.storageFailed = storageFailed
+        self.backfillingSources = backfillingSources
+    }
 }
 
 /// App-owned sampling continues while the panel is closed. Each scheduled source has its own deadline
@@ -460,9 +469,11 @@ public actor UsageSampler {
             snapshots = lastPublished?.snapshots ?? []
         }
         let storage = await database.storageStatus
+        let activeBackfills = backfillPending.union(running.compactMap { $0.value.isBackfill ? $0.key : nil })
         let state = UsageRuntimeState(snapshots: snapshots,
                                       refreshing: running.values.contains { !$0.isBackfill },
-                                      storageFailed: storage.failed)
+                                      storageFailed: storage.failed,
+                                      backfillingSources: activeBackfills)
         // Chart queries can fail and recover between sampler publications
         guard state != lastPublished || storage.revision != lastStorageRevision else { return }
         lastPublished = state

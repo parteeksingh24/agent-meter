@@ -509,6 +509,22 @@ struct CLIUsageSourceTests {
                                           scope: scope, sourceID: source.sourceID, title: "Tokens · This machine")
         await sampler.start()
         defer { Task { await sampler.stop() } }
+        let expectedKey = "\(source.connection.id):\(source.sourceID)"
+        let updates = sampler.updates
+        let recorder = Task { () -> (sawBackfill: Bool, backfillBlockedRefresh: Bool, endedClean: Bool) in
+            var sawBackfill = false
+            var backfillBlockedRefresh = false
+            var lastBackfilling = false
+            for await state in updates {
+                if state.backfillingSources.contains(expectedKey) {
+                    sawBackfill = true
+                    if state.refreshing { backfillBlockedRefresh = true }
+                }
+                lastBackfilling = !state.backfillingSources.isEmpty
+                if sawBackfill && !lastBackfilling { break }
+            }
+            return (sawBackfill, backfillBlockedRefresh, !lastBackfilling)
+        }
         let query = try DailyQuery(endDay: now, range: .seven, timeZoneID: "UTC")
         var total: Decimal = 0
         for _ in 0..<40 {
@@ -518,7 +534,12 @@ struct CLIUsageSourceTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         await sampler.stop()
+        recorder.cancel()
+        let recorded = await recorder.value
         #expect(total == 1_700)
+        #expect(recorded.sawBackfill)
+        #expect(!recorded.backfillBlockedRefresh)
+        #expect(recorded.endedClean)
     }
 
     @Test("Local history records covered quiet days as zero and leaves unread or out-of-window days absent, never zero")

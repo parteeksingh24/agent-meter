@@ -50,7 +50,6 @@ public final class ModelPricingCatalog: @unchecked Sendable {
     /// models do not poll every 15 minutes until the 24-hour TTL resets
     private var checkedUnpricedModels = Set<String>()
     private var inFlight: Task<Bool, Never>?
-    private var enabled = true
     private var onRatesUpdated: (@Sendable () -> Void)?
 
     init(bundled: ModelPricing, cacheURL: URL?, fetcher: Fetcher?) {
@@ -69,14 +68,6 @@ public final class ModelPricingCatalog: @unchecked Sendable {
 
     var current: ModelPricing {
         lock.withLock { active }
-    }
-
-    /// Disables or re-enables remote refreshes. Off cancels any refresh in flight while preserving loaded rates
-    public func setEnabled(_ enabled: Bool) {
-        lock.withLock {
-            self.enabled = enabled
-            if !enabled { inFlight?.cancel() }
-        }
     }
 
     func setOnRatesUpdated(_ handler: (@Sendable () -> Void)?) {
@@ -109,7 +100,6 @@ public final class ModelPricingCatalog: @unchecked Sendable {
     private func startRefreshIfNeeded(reason: RefreshReason, unpricedModels: Set<String>, now: Date) -> Task<Bool, Never>? {
         guard let fetcher else { return nil }
         return lock.withLock {
-            guard enabled else { return nil }
             if let existing = inFlight { return existing }
             if let lastCheckedAt, now.timeIntervalSince(lastCheckedAt) >= Self.scheduledTTL {
                 checkedUnpricedModels.removeAll()
@@ -176,16 +166,13 @@ public final class ModelPricingCatalog: @unchecked Sendable {
             try Task.checkCancellation()
             switch response {
             case .notModified(let newETag):
-                let snapshotToSave: (ModelPricing, String?)? = lock.withLock {
-                    guard enabled else { return nil }
+                let snapshotToSave: (ModelPricing, String?) = lock.withLock {
                     lastCheckedAt = now
                     checkedUnpricedModels.formUnion(checkedModels)
                     if let newETag, !newETag.isEmpty { etag = newETag }
                     return (active, etag)
                 }
-                if let snapshotToSave {
-                    persistCache(pricing: snapshotToSave.0, etag: snapshotToSave.1, checkedAt: now)
-                }
+                persistCache(pricing: snapshotToSave.0, etag: snapshotToSave.1, checkedAt: now)
                 return false
             case .ok(let data, let newETag):
                 let fetched = Self.utcDateString(now)
@@ -194,8 +181,7 @@ public final class ModelPricingCatalog: @unchecked Sendable {
                     Self.logger.error("Rejected implausible models.dev pricing response")
                     return false
                 }
-                let result: (changed: Bool, merged: ModelPricing, callback: (@Sendable () -> Void)?)? = lock.withLock {
-                    guard enabled else { return nil }
+                let result: (changed: Bool, merged: ModelPricing, callback: (@Sendable () -> Void)?) = lock.withLock {
                     let merged = active.isAvailable ? active.merging(parsed) : parsed
                     let changed = merged.rates != active.rates
                     active = merged
@@ -205,7 +191,6 @@ public final class ModelPricingCatalog: @unchecked Sendable {
                     checkedUnpricedModels.formUnion(checkedModels)
                     return (changed, merged, onRatesUpdated)
                 }
-                guard let result else { return false }
                 persistCache(pricing: result.merged, etag: newETag, checkedAt: now)
                 if result.changed {
                     Self.logger.info("Updated model pricing from models.dev")

@@ -37,12 +37,12 @@ enum Format {
         return money(amount, currency: currency)
     }
 
-    /// Partial-pricing coverage label: "<1% priced" for a positive sliver under 1%, "99% priced" at most when unpriced
-    /// tokens remain. Returns nil at 0% (shown as "unpriced" instead) and at 100%
+    /// Partial-pricing coverage label: "<1% of tokens priced" for a positive sliver under 1%, "99% of tokens priced"
+    /// at most when unpriced tokens remain. Returns nil at 0% (shown as "Unpriced" instead) and at 100%
     static func pricingCoverage(_ pricing: PricingCoverage?) -> String? {
         guard let share = pricing?.pricedShare, share > 0, share < 1 else { return nil }
-        if share < 0.01 { return "<1% priced" }
-        return "\(min(99, Int((share * 100).rounded(.down))))% priced"
+        if share < 0.01 { return "<1% of tokens priced" }
+        return "\(min(99, Int((share * 100).rounded(.down))))% of tokens priced"
     }
 
     /// Credits are never currency

@@ -745,7 +745,7 @@ extension SeriesDescriptor {
         if usesProviderDates { return nil }
         if key.timeZoneID != TimeZone.current.identifier,
            TimeZone(identifier: key.timeZoneID)?.secondsFromGMT() != TimeZone.current.secondsFromGMT() {
-            return key.timeZoneID == "UTC" ? "UTC days" : key.timeZoneID
+            return key.timeZoneID
         }
         return nil
     }

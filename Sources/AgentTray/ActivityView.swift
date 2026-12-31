@@ -199,7 +199,7 @@ struct ActivityView: View {
             case .amount:
                 return ReadoutPresentation(text: Format.cost(amount ?? 0, currency: currency), caption: caption, hidden: false)
             case .unpriced:
-                return ReadoutPresentation(text: "unpriced", caption: "", hidden: false)
+                return ReadoutPresentation(text: "Unpriced", caption: "", hidden: false)
             case .missing:
                 return ReadoutPresentation(text: "0", caption: caption, hidden: true)
             }
@@ -264,18 +264,45 @@ struct ActivityView: View {
         }
     }
 
-    /// Header caption ordering: scope, active backfill status ("reading older days"), partial pricing coverage, day basis
-    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
-        [scope, backfilling ? "reading older days" : nil, coverage, dayBasis]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+    /// Header caption options, longest first, so the chart header shortens instead of truncating at the panel width.
+    /// Drops lower-priority qualifiers in order: day basis, pricing coverage, then scope (preserving active backfill status).
+    static func headerCaptions(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> [String] {
+        let status = backfilling ? "updating history…" : nil
+        let candidates: [[String?]] = [
+            [scope, status, coverage, dayBasis],
+            [scope, status, coverage],
+            [scope, status],
+            backfilling ? [status] : [],
+        ]
+        var result: [String] = []
+        for parts in candidates {
+            let filtered = parts.compactMap { $0 }.filter { !$0.isEmpty }
+            guard let first = filtered.first else { continue }
+            let joined = ([first.capitalizedFirst] + filtered.dropFirst()).joined(separator: " · ")
+            if !result.contains(joined) { result.append(joined) }
+        }
+        return result
     }
 
-    /// VoiceOver text for the range readout, appending "reading older days" while a cold backfill is still running
-    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool) -> String {
+    /// Full header caption text (for hover tooltips, VoiceOver, and single-string callers)
+    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
+        headerCaptions(scope: scope, backfilling: backfilling, coverage: coverage, dayBasis: dayBasis).first ?? ""
+    }
+
+    /// Hover help for the chart header: explains partial pricing whenever shown, and preserves full text when shortened
+    static func headerHelp(captions: [String], hasCoverage: Bool) -> String? {
+        guard let full = captions.first else { return nil }
+        if hasCoverage {
+            return "\(full). Cost counts only tokens with a listed API rate."
+        }
+        return captions.count > 1 ? full : nil
+    }
+
+    /// VoiceOver text for the range readout, appending active backfill status and partial pricing coverage
+    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool, coverage: String? = nil) -> String {
         let base = presentation.caption.isEmpty ? presentation.text : "\(presentation.text) \(presentation.caption)"
-        return backfilling ? "\(base), reading older days" : base
+        let extras = [backfilling ? "updating history" : nil, coverage].compactMap { $0 }
+        return extras.isEmpty ? base : ([base] + extras).joined(separator: ", ")
     }
 
     /// The range total, with the range Select beside it. A miss keeps the line's height.
@@ -283,9 +310,16 @@ struct ActivityView: View {
     private func readout(_ descriptor: SeriesDescriptor) -> some View {
         let series = shown(descriptor)
         let evidence = series.map { Self.estimateEvidence(days: $0.days) }
+        let tokenTotal = tokenAmount(matching: descriptor)
         let presentation = Self.readoutPresentation(metric: descriptor.key.metric, rateBasis: descriptor.rateBasis,
                                                      loaded: series != nil, amount: evidence?.amount, pricing: evidence?.pricing,
-                                                     tokenAmount: tokenAmount(matching: descriptor))
+                                                     tokenAmount: tokenTotal)
+        let coverage: String? = {
+            guard case .estimatedCost = descriptor.key.metric, let evidence else { return nil }
+            let kind = Self.estimateKind(amount: evidence.amount, tokenAmount: tokenTotal, pricing: evidence.pricing)
+            return Self.coverageLabel(pricing: evidence.pricing, kind: kind,
+                                      hasUnmeasuredRecordedDays: evidence.hasUnmeasuredRecordedDays)
+        }()
         let backfilling = store.isBackfilling(descriptor)
         return HStack(alignment: .bottom) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -303,7 +337,7 @@ struct ActivityView: View {
             }
             .opacity(presentation.hidden ? 0 : 1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling)))
+            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling, coverage: coverage)))
             .accessibilityHidden(presentation.hidden)
             Spacer(minLength: Theme.Spacing.s)
             SelectField(
@@ -326,31 +360,36 @@ struct ActivityView: View {
             if mode == .providers {
                 let heading = Self.historyHeading(mode: mode, descriptor: descriptor, machine: machineSeries)
                 let anyBackfilling = ([machineSeries].compactMap { $0 } + peers).contains { store.isBackfilling($0) }
-                let providersCaption = Self.headerCaption(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
-                SectionTitle(title: heading.title, caption: providersCaption)
+                let captions = Self.headerCaptions(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
+                SectionTitle(title: heading.title, captions: captions)
             } else if unitSeries.count > 1 {
                 let sharedScope = Set(unitSeries.map(\.scopeLabel)).count == 1
+                let coverage = coverageNote(descriptor)
+                let captions = Self.headerCaptions(scope: sharedScope ? descriptor.scopeLabel : nil,
+                                                   backfilling: backfilling,
+                                                   coverage: coverage,
+                                                   dayBasis: descriptor.dayBasis)
                 SelectField(
                     selection: Binding(get: { descriptor.key }, set: { selectedSeries = $0 }),
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption(Self.headerCaption(scope: sharedScope ? descriptor.scopeLabel : nil,
-                                           backfilling: backfilling,
-                                           coverage: coverageNote(descriptor),
-                                           dayBasis: descriptor.dayBasis))
+                caption(captions, help: Self.headerHelp(captions: captions, hasCoverage: coverage != nil))
             } else {
+                let coverage = coverageNote(descriptor)
+                let captions = Self.headerCaptions(scope: descriptor.scopeLabel,
+                                                   backfilling: backfilling,
+                                                   coverage: coverage,
+                                                   dayBasis: descriptor.dayBasis)
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: Self.headerCaption(scope: descriptor.scopeLabel,
-                                                         backfilling: backfilling,
-                                                         coverage: coverageNote(descriptor),
-                                                         dayBasis: descriptor.dayBasis))
+                             captions: captions,
+                             help: Self.headerHelp(captions: captions, hasCoverage: coverage != nil))
             }
             Spacer(minLength: 0)
         }
     }
 
-    /// "92% priced" when the shown estimate is a number and some known tokens had no listed price
+    /// "92% of tokens priced" when the shown estimate is a number and some known tokens had no listed price
     private func coverageNote(_ descriptor: SeriesDescriptor) -> String? {
         guard case .estimatedCost = descriptor.key.metric, let series = shown(descriptor) else { return nil }
         let evidence = Self.estimateEvidence(days: series.days)
@@ -360,12 +399,36 @@ struct ActivityView: View {
     }
 
     @ViewBuilder
-    private func caption(_ text: String?) -> some View {
-        if let text, !text.isEmpty {
-            Text(text)
-                .themeText(.caption)
-                .foregroundStyle(Theme.Colors.neutral7)
-                .lineLimit(1)
+    private func caption(_ options: [String], help: String?) -> some View {
+        if let full = options.first {
+            let view = Group {
+                if options.count > 1 {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(options, id: \.self) { text in
+                            Text(text)
+                                .themeText(.caption)
+                                .foregroundStyle(Theme.Colors.neutral7)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Text(options.last ?? full)
+                            .themeText(.caption)
+                            .foregroundStyle(Theme.Colors.neutral7)
+                            .lineLimit(1)
+                    }
+                    .accessibilityLabel(Text(full))
+                } else {
+                    Text(full)
+                        .themeText(.caption)
+                        .foregroundStyle(Theme.Colors.neutral7)
+                        .lineLimit(1)
+                }
+            }
+            if let help {
+                view.help(help)
+            } else {
+                view
+            }
         }
     }
 

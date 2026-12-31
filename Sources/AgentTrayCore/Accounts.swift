@@ -195,10 +195,10 @@ public struct AccountProvider: Sendable {
                                       accountSourceID: "grok.agent-billing.v1", localSourceID: "grok.local.v1",
                                       defaultLocalConnection: GrokLocalUsageSource.defaultConnection,
                                       // grok-build `xai-grok-login/src/storage.rs`
-                                      otherSelectors: ["GROK_AUTH_PATH"], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, _, local, _ in
+                                      otherSelectors: ["GROK_AUTH_PATH"], selectsWhenEmpty: [], addedHomeStores: [:]) { environment, selection, executable, timeZoneID, local, _ in
         let selected = selection.applied(to: environment)
         return (GrokUsageSource(executable: executable, environment: environment, selection: selection, runtime: CLIRuntime()),
-                GrokLocalUsageSource(connection: local, environment: selected, homeDirectory: CLIUsageSupport.userHome(selected)))
+                GrokLocalUsageSource(connection: local, environment: selected, homeDirectory: CLIUsageSupport.userHome(selected), timeZoneID: timeZoneID))
     }
 }
 

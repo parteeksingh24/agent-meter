@@ -214,13 +214,6 @@ enum HTTPUsageSupport {
         return .unavailable
     }
 
-    static func day(_ date: Date) throws -> UsagePeriod {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
-        let start = calendar.startOfDay(for: date)
-        return try UsagePeriod(start: start, end: start.addingTimeInterval(86_400), timeZoneID: "UTC")
-    }
-
     static func count(_ value: Int64?) throws -> Int64? {
         if let value, value < 0 { throw SourceFailure.invalidResponse }
         return value

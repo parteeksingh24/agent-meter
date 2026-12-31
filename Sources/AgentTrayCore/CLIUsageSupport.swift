@@ -261,9 +261,88 @@ enum CLIUsageSupport {
 
     static func date(_ value: Any?) -> Date? {
         guard let text = value as? String else { return nil }
+        if let parsed = parseISO8601(text) { return parsed }
         let formatter = ISO8601DateFormatter()
         formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         return formatter.date(from: text) ?? ISO8601DateFormatter().date(from: text)
+    }
+
+    /// Thread-safe, zero-allocation fast path for Gregorian RFC 3339 timestamps (`YYYY-MM-DDTHH:MM:SS[.fff...](Z|±HH:MM)`),
+    /// matching Foundation's millisecond truncation. Returns nil on any unusual format so callers fall back to `ISO8601DateFormatter`
+    static func parseISO8601(_ text: String) -> Date? {
+        let bytes = text.utf8
+        return bytes.withContiguousStorageIfAvailable { buf -> Date? in
+            let count = buf.count
+            guard count >= 20 else { return nil }
+            @inline(__always) func digit(_ index: Int) -> Int? {
+                let b = buf[index]
+                guard b >= 48 && b <= 57 else { return nil }
+                return Int(b - 48)
+            }
+            @inline(__always) func two(_ index: Int) -> Int? {
+                guard let a = digit(index), let b = digit(index + 1) else { return nil }
+                return a * 10 + b
+            }
+            guard let y0 = two(0), let y1 = two(2), buf[4] == 45,
+                  let month = two(5), buf[7] == 45,
+                  let day = two(8), buf[10] == 84, // 'T'
+                  let hour = two(11), buf[13] == 58,
+                  let minute = two(14), buf[16] == 58,
+                  let second = two(17) else { return nil }
+            let year = y0 * 100 + y1
+            guard year >= 1600, month >= 1 && month <= 12, hour <= 23, minute <= 59, second <= 59 else { return nil }
+            let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+            let maxDay: Int
+            switch month {
+            case 2: maxDay = isLeap ? 29 : 28
+            case 4, 6, 9, 11: maxDay = 30
+            default: maxDay = 31
+            }
+            guard day >= 1 && day <= maxDay else { return nil }
+            var i = 19
+            var fraction: Double = 0
+            if i < count, buf[i] == 46 { // '.'
+                i += 1
+                var fracDigits = 0
+                var scale: Double = 1
+                var accum: Int64 = 0
+                while i < count, let d = digit(i) {
+                    if fracDigits < 3 {
+                        accum = accum * 10 + Int64(d)
+                        scale *= 10
+                    }
+                    fracDigits += 1
+                    i += 1
+                }
+                guard fracDigits > 0 else { return nil }
+                fraction = Double(accum) / scale
+            }
+            guard i < count else { return nil }
+            let tzOffset: Int
+            let tzMarker = buf[i]
+            if tzMarker == 90 { // 'Z'
+                guard i + 1 == count else { return nil }
+                tzOffset = 0
+            } else if tzMarker == 43 || tzMarker == 45 { // '+' or '-'
+                guard i + 6 == count, buf[i + 3] == 58,
+                      let tzHour = two(i + 1), let tzMin = two(i + 4),
+                      tzHour <= 23, tzMin <= 59 else { return nil }
+                let sign = tzMarker == 43 ? 1 : -1
+                tzOffset = sign * (tzHour * 3_600 + tzMin * 60)
+            } else {
+                return nil
+            }
+            // Howard Hinnant's Gregorian civil-to-days-since-epoch formula
+            let y = month <= 2 ? year - 1 : year
+            let era = (y >= 0 ? y : y - 399) / 400
+            let yoe = y - era * 400
+            let m = month > 2 ? month - 3 : month + 9
+            let doy = (153 * m + 2) / 5 + day - 1
+            let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+            let days = Int64(era * 146_097 + doe - 719_468)
+            let wholeSeconds = days * 86_400 + Int64(hour * 3_600 + minute * 60 + second - tzOffset)
+            return Date(timeIntervalSince1970: Double(wholeSeconds) + fraction)
+        } ?? nil
     }
 
     static func key(_ provider: MeterProvider, _ scope: UsageScope, _ name: String) -> MetricKey {

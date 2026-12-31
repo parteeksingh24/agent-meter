@@ -15,8 +15,10 @@ struct ModelPricingTests {
           },
           "openai": {
             "gpt-5": {"input": 1.25, "output": 10, "cache_read": 0.125},
+            "gpt-5-mini": {"input": 0.25, "output": 2, "cache_read": 0.025},
             "gpt-image-1": {"input": 5},
-            "gpt-5.1": {"input": 1.25, "output": 10, "cache_read": 0.125}
+            "gpt-5.1": {"input": 1.25, "output": 10, "cache_read": 0.125},
+            "gpt-5.2": {"input": 1.75, "output": 14, "cache_read": 0.175}
           }
         }}
         """
@@ -42,8 +44,11 @@ struct ModelPricingTests {
     @Test("A cited alias resolves to its listed model's rates")
     func alias() {
         #expect(pricing.rates(provider: "openai", model: "gpt-5-codex") == ModelRates(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25))
+        #expect(pricing.rates(provider: "openai", model: "gpt-5.1-codex") == ModelRates(input: 1.25, output: 10, cacheRead: 0.125, cacheWrite: 1.25))
+        #expect(pricing.rates(provider: "openai", model: "gpt-5.1-codex-mini") == ModelRates(input: 0.25, output: 2, cacheRead: 0.025, cacheWrite: 0.25))
         #expect(pricing.rates(provider: "openai", model: "GPT-5.1-Codex-Max")?.output == 10)
-        #expect(pricing.rates(provider: "openai", model: "gpt-5.2-codex") == nil)
+        #expect(pricing.rates(provider: "openai", model: "gpt-5.2-codex") == ModelRates(input: 1.75, output: 14, cacheRead: 0.175, cacheWrite: 1.75))
+        #expect(pricing.rates(provider: "openai", model: "gpt-5.2-unlisted") == nil)
     }
 
     @Test("Each category bills at its own rate, in USD per million tokens")
@@ -101,6 +106,9 @@ struct ModelPricingTests {
         #expect(loaded.rates(provider: "openai", model: "gpt-5.6")?.input == 5)
         #expect(loaded.rates(provider: "openai", model: "gpt-5")?.input == Decimal(string: "1.25"))
         #expect(loaded.rates(provider: "openai", model: "gpt-5-codex") != nil)
+        #expect(loaded.rates(provider: "openai", model: "gpt-5.1-codex")?.input == Decimal(string: "1.25"))
+        #expect(loaded.rates(provider: "openai", model: "gpt-5.1-codex-mini")?.input == Decimal(string: "0.25"))
+        #expect(loaded.rates(provider: "openai", model: "gpt-5.2-codex")?.input == Decimal(string: "1.75"))
         #expect(loaded.rates(provider: "openai", model: "gpt-5.3-codex-spark") != nil)
         #expect(loaded.rates(provider: "openai", model: "o3") != nil)
         #expect(!ModelPricing.load(bundle: nil).isAvailable)

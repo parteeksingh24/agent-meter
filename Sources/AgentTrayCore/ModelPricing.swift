@@ -66,9 +66,9 @@ struct RateCard: Equatable, Sendable {
     let cacheRead: Decimal
     let cacheWrite: Decimal
 
-    /// "1-hour cache write tokens are 2 times the base input tokens price", in Anthropic's prompt caching guide
-    /// (https://platform.claude.com/docs/en/build-with-claude/prompt-caching, checked December 30, 2026). models.dev
-    /// lists only the 5-minute write rate
+    /// Anthropic bills 1-hour cache writes at 2× the tier's base input rate
+    /// (https://platform.claude.com/docs/en/about-claude/pricing, checked December 30, 2026). models.dev lists only
+    /// the 5-minute write rate
     var cacheWriteHour: Decimal { input * 2 }
 
     func cost(_ tokens: TokenBreakdown) -> Decimal {
@@ -148,8 +148,14 @@ struct ModelPricing: Equatable, Sendable {
             "gpt-5": "gpt-5.1",
             // https://developers.openai.com/api/docs/models/gpt-5-codex: $1.25 input, $0.125 cached, $10 output, as gpt-5.1
             "gpt-5-codex": "gpt-5.1",
+            // https://developers.openai.com/api/docs/models/gpt-5.1-codex: $1.25, $0.125, $10, as gpt-5.1
+            "gpt-5.1-codex": "gpt-5.1",
+            // https://developers.openai.com/api/docs/models/gpt-5.1-codex-mini: $0.25, $0.025, $2, as gpt-5-mini
+            "gpt-5.1-codex-mini": "gpt-5-mini",
             // https://developers.openai.com/api/docs/models/gpt-5.1-codex-max: $1.25, $0.125, $10, as gpt-5.1
             "gpt-5.1-codex-max": "gpt-5.1",
+            // https://developers.openai.com/api/docs/models/gpt-5.2-codex: $1.75, $0.175, $14, as gpt-5.2
+            "gpt-5.2-codex": "gpt-5.2",
         ],
     ]
 

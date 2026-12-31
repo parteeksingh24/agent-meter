@@ -1,3 +1,5 @@
+import CZstd
+import Darwin
 import Foundation
 
 struct LocalTokenEvent: Sendable {
@@ -126,6 +128,7 @@ final class LocalTranscriptCache<State>: @unchecked Sendable {
         var headHash: Int?
         var droppingLine = false
         var dropped = false
+        var failed = false
         var state: State
         var events: [LocalTokenEvent] = []
     }
@@ -146,7 +149,20 @@ enum LocalTranscriptReader {
     private static let lineLimit = 1_024 * 1_024
     private static let oversizedPrefixLimit = 4_096
 
-    private struct TranscriptFile { let url: URL; let identifier: UInt64?; let size: Int; let modified: Date }
+    private struct TranscriptFile {
+        let url: URL
+        let identifier: UInt64?
+        let size: Int
+        let modified: Date
+        let isCompressed: Bool
+    }
+
+    private enum CompressedReadOutcome {
+        case completed
+        case budgetExhausted
+        case corrupt
+        case ioFailed
+    }
 
     /// Start of the longest chart range, so every charted day can be fully covered
     static func window(now: Date, timeZoneID: String) throws -> Date {
@@ -155,25 +171,61 @@ enum LocalTranscriptReader {
 
     /// Reads at most `budget` new bytes per pass, newest files first; later passes continue from the cache.
     /// `isRelevant` is a fast per-line prefix filter (first 4 KiB): lines it rejects are skipped without decoding and,
-    /// when oversized (>1 MiB), without marking the file incomplete
-    static func scan<State>(roots: [URL], since: Date, budget: Int = passBudget, cache: LocalTranscriptCache<State>, initial: State,
+    /// when oversized (>1 MiB), without marking the file incomplete.
+    /// When `supportsZstd` is true, compressed `.jsonl.zst` archives are also listed and stream-decoded (preferring a
+    /// plain `.jsonl` sibling when both exist), marking any unreadable archive unread so stored history stays intact
+    static func scan<State>(roots: [URL], since: Date, budget: Int = passBudget, supportsZstd: Bool = false,
+                            cache: LocalTranscriptCache<State>, initial: State,
                             isRelevant: (Data) -> Bool = { _ in true },
                             consume: (Data, inout State) -> LocalTokenEvent?) throws -> LocalTranscriptScan {
         var scan = LocalTranscriptScan(since: since)
-        var files = try list(roots: roots, since: since, scan: &scan).sorted { $0.modified > $1.modified }
+        var files = try list(roots: roots, since: since, supportsZstd: supportsZstd, scan: &scan).sorted { $0.modified > $1.modified }
         if files.count > fileLimit {
             scan.complete = false
-            scan.unreadThrough = files[fileLimit].modified
+            scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, files[fileLimit].modified)
             files.removeLast(files.count - fileLimit)
         }
         let previous = cache.entries
         var current: [String: LocalTranscriptCache<State>.Entry] = [:]
         var remaining = budget
+        var zstdReader: OpaquePointer?
+        defer { if let zstdReader { AMZstdFree(zstdReader) } }
+        var decodeBuffer = Data()
         for file in files {
             try Task.checkCancellation()
             var entry = previous[file.url.path].flatMap { $0.identifier == file.identifier && $0.offset <= UInt64(file.size) ? $0 : nil }
                 ?? .init(identifier: file.identifier, state: initial)
-            if entry.size != file.size || entry.modified != file.modified {
+            if file.isCompressed {
+                if entry.size != file.size || entry.modified != file.modified {
+                    let outcome = try readCompressed(file, into: &entry, initial: initial, remaining: &remaining,
+                                                     zstdReader: &zstdReader, decodeBuffer: &decodeBuffer,
+                                                     isRelevant: isRelevant, consume: consume)
+                    switch outcome {
+                    case .completed:
+                        break
+                    case .budgetExhausted:
+                        scan.complete = false
+                        scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
+                        if remaining == 0 && remaining < budget { scan.hasMoreBackfill = true }
+                        continue
+                    case .corrupt:
+                        entry = .init(identifier: file.identifier, size: file.size, modified: file.modified, failed: true, state: initial)
+                        scan.complete = false
+                        scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
+                        current[file.url.path] = entry
+                        continue
+                    case .ioFailed:
+                        scan.complete = false
+                        scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
+                        continue
+                    }
+                } else if entry.failed {
+                    scan.complete = false
+                    scan.unreadThrough = max(scan.unreadThrough ?? .distantPast, file.modified)
+                    current[file.url.path] = entry
+                    continue
+                }
+            } else if entry.size != file.size || entry.modified != file.modified {
                 // An append grows the file and keeps its first bytes. A new date at the same size, or changed first
                 // bytes, is a rewrite in place, so the cached offset and events no longer describe the file
                 if entry.offset > 0, entry.size == file.size || head(file.url, length: entry.headLength) != entry.headHash {
@@ -203,9 +255,11 @@ enum LocalTranscriptReader {
         return scan
     }
 
-    private static func list(roots: [URL], since: Date, scan: inout LocalTranscriptScan) throws -> [TranscriptFile] {
+    private static func list(roots: [URL], since: Date, supportsZstd: Bool, scan: inout LocalTranscriptScan) throws -> [TranscriptFile] {
         let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey, .fileIdentifierKey]
-        var files: [TranscriptFile] = []
+        var plainFiles: [TranscriptFile] = []
+        var compressedFiles: [TranscriptFile] = []
+        var plainPaths = Set<String>()
         var failed = false
         for root in roots {
             guard FileManager.default.fileExists(atPath: root.path) else { continue }
@@ -213,20 +267,32 @@ enum LocalTranscriptReader {
                                                                    errorHandler: { _, _ in failed = true; return false }) else {
                 failed = true; continue
             }
-            for case let url as URL in enumeration where url.pathExtension == "jsonl" {
+            for case let url as URL in enumeration {
+                let isPlain = url.pathExtension == "jsonl"
+                let isCompressed = !isPlain && supportsZstd && url.lastPathComponent.hasSuffix(".jsonl.zst")
+                guard isPlain || isCompressed else { continue }
                 try Task.checkCancellation()
                 guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true, values.isSymbolicLink != true,
                       let size = values.fileSize, let modified = values.contentModificationDate else { failed = true; continue }
-                if modified >= since { files.append(TranscriptFile(url: url, identifier: values.fileIdentifier, size: size, modified: modified)) }
+                if isPlain {
+                    plainPaths.insert(url.standardizedFileURL.path)
+                    if modified >= since {
+                        plainFiles.append(TranscriptFile(url: url, identifier: values.fileIdentifier, size: size, modified: modified, isCompressed: false))
+                    }
+                } else if modified >= since {
+                    compressedFiles.append(TranscriptFile(url: url, identifier: values.fileIdentifier, size: size, modified: modified, isCompressed: true))
+                }
             }
         }
+        // Prefer the plain `.jsonl` sibling whenever both representations exist, matching Codex rollout discovery
+        let dedupedCompressed = compressedFiles.filter { !plainPaths.contains(String($0.url.standardizedFileURL.path.dropLast(4))) }
         if failed {
             // An unreadable entry can hide events for any day, and a short total would replace the stored one.
             // Withhold every day this pass; the next listing that succeeds reports them again
             scan.complete = false
             scan.unreadThrough = .distantFuture
         }
-        return files
+        return plainFiles + dedupedCompressed
     }
 
     private static func head(_ url: URL, length: Int) -> Int? {
@@ -238,6 +304,61 @@ enum LocalTranscriptReader {
         return hasher.finalize()
     }
 
+    private static func feedChunk<State>(_ chunk: Data, position: UInt64, trackOffsets: Bool,
+                                         into entry: inout LocalTranscriptCache<State>.Entry, buffer: inout Data,
+                                         isRelevant: (Data) -> Bool,
+                                         consume: (Data, inout State) -> LocalTokenEvent?) {
+        func emit(_ line: Data) {
+            if isRelevant(line.prefix(oversizedPrefixLimit)), let event = consume(line, &entry.state) {
+                entry.events.append(event)
+            }
+        }
+        chunk.withUnsafeBytes { raw in
+            guard let base = raw.baseAddress else { return }
+            let count = raw.count
+            var lineOffset = 0
+            while lineOffset < count {
+                let newlineOffset: Int?
+                if let found = memchr(base.advanced(by: lineOffset), 10, count - lineOffset) {
+                    newlineOffset = base.distance(to: found)
+                } else {
+                    newlineOffset = nil
+                }
+                let end = newlineOffset ?? count
+                let length = end - lineOffset
+                let sliceRange = (chunk.startIndex + lineOffset)..<(chunk.startIndex + end)
+                if buffer.isEmpty && !entry.droppingLine, let newlineOffset, length <= lineLimit {
+                    emit(chunk[sliceRange])
+                    lineOffset = newlineOffset + 1
+                    if trackOffsets { entry.offset = position + UInt64(lineOffset) }
+                    continue
+                }
+                if !entry.droppingLine {
+                    if buffer.count + length > lineLimit {
+                        var prefix = Data(buffer.prefix(oversizedPrefixLimit))
+                        if prefix.count < oversizedPrefixLimit {
+                            let needed = min(oversizedPrefixLimit - prefix.count, length)
+                            prefix.append(contentsOf: chunk[(chunk.startIndex + lineOffset)..<(chunk.startIndex + lineOffset + needed)])
+                        }
+                        buffer.removeAll(keepingCapacity: true)
+                        entry.droppingLine = true
+                        if isRelevant(prefix) { entry.dropped = true }
+                    } else {
+                        buffer.append(contentsOf: chunk[sliceRange])
+                    }
+                }
+                guard let newlineOffset else { break }
+                if !entry.droppingLine { emit(buffer) }
+                buffer.removeAll(keepingCapacity: true)
+                entry.droppingLine = false
+                lineOffset = newlineOffset + 1
+                if trackOffsets { entry.offset = position + UInt64(lineOffset) }
+            }
+        }
+        // Skipped bytes of an oversized record need not be read again; a buffered line restarts at its first byte
+        if trackOffsets && entry.droppingLine { entry.offset = position + UInt64(chunk.count) }
+    }
+
     /// Returns true once the bytes present at listing time are consumed; only newline-terminated records are parsed
     private static func read<State>(_ file: TranscriptFile, into entry: inout LocalTranscriptCache<State>.Entry, remaining: inout Int,
                                     isRelevant: (Data) -> Bool,
@@ -247,50 +368,64 @@ enum LocalTranscriptReader {
         guard (try? handle.seek(toOffset: entry.offset)) != nil else { return false }
         var position = entry.offset
         var buffer = Data()
-        func emit(_ line: Data) {
-            if isRelevant(line.prefix(oversizedPrefixLimit)), let event = consume(line, &entry.state) {
-                entry.events.append(event)
-            }
-        }
         while remaining > 0 {
             try Task.checkCancellation()
             let next: Data?
             do { next = try handle.read(upToCount: min(readChunkSize, remaining)) } catch { return false }
             guard let chunk = next, !chunk.isEmpty else { break }
             remaining -= chunk.count
-            var lineStart = chunk.startIndex
-            while lineStart < chunk.endIndex {
-                let newline = chunk[lineStart...].firstIndex(of: 10)
-                let end = newline ?? chunk.endIndex
-                if buffer.isEmpty && !entry.droppingLine, let newline, end - lineStart <= lineLimit {
-                    emit(chunk[lineStart..<end])
-                    lineStart = newline + 1
-                    entry.offset = position + UInt64(lineStart - chunk.startIndex)
-                    continue
-                }
-                if !entry.droppingLine {
-                    if buffer.count + end - lineStart > lineLimit {
-                        var prefix = Data(buffer.prefix(oversizedPrefixLimit))
-                        if prefix.count < oversizedPrefixLimit {
-                            let needed = min(oversizedPrefixLimit - prefix.count, end - lineStart)
-                            prefix.append(contentsOf: chunk[lineStart..<(lineStart + needed)])
-                        }
-                        buffer.removeAll(keepingCapacity: true)
-                        entry.droppingLine = true
-                        if isRelevant(prefix) { entry.dropped = true }
-                    } else { buffer.append(contentsOf: chunk[lineStart..<end]) }
-                }
-                guard let newline else { break }
-                if !entry.droppingLine { emit(buffer) }
-                buffer.removeAll(keepingCapacity: true); entry.droppingLine = false
-                lineStart = newline + 1
-                entry.offset = position + UInt64(lineStart - chunk.startIndex)
-            }
+            feedChunk(chunk, position: position, trackOffsets: true, into: &entry, buffer: &buffer,
+                      isRelevant: isRelevant, consume: consume)
             position += UInt64(chunk.count)
-            // Skipped bytes of an oversized record need not be read again; a buffered line restarts at its first byte
-            if entry.droppingLine { entry.offset = position }
         }
         return position >= UInt64(file.size)
+    }
+
+    /// Stream-decodes an immutable `.jsonl.zst` rollout atomically. Once started, finishes the archive even if its
+    /// decoded size exceeds the remaining pass budget so a large archive never restarts forever
+    private static func readCompressed<State>(_ file: TranscriptFile, into entry: inout LocalTranscriptCache<State>.Entry,
+                                              initial: State, remaining: inout Int, zstdReader: inout OpaquePointer?,
+                                              decodeBuffer: inout Data, isRelevant: (Data) -> Bool,
+                                              consume: (Data, inout State) -> LocalTokenEvent?) throws -> CompressedReadOutcome {
+        guard remaining > 0 else { return .budgetExhausted }
+        let startingBudget = remaining
+        if zstdReader == nil {
+            guard let created = AMZstdCreate() else { return .ioFailed }
+            zstdReader = created
+        }
+        guard let reader = zstdReader else { return .ioFailed }
+        let fd = open(file.url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return .ioFailed }
+        defer { close(fd) }
+        let resetResult = AMZstdReset(reader, fd)
+        if resetResult == -1 { return .corrupt }
+        guard resetResult == 0 else { return .ioFailed }
+        if decodeBuffer.count < readChunkSize { decodeBuffer = Data(count: readChunkSize) }
+        var candidate = LocalTranscriptCache<State>.Entry(identifier: file.identifier, state: initial)
+        var lineBuffer = Data()
+        while true {
+            try Task.checkCancellation()
+            let readCount = decodeBuffer.withUnsafeMutableBytes { raw -> Int in
+                guard let base = raw.baseAddress else { return -2 }
+                return Int(AMZstdRead(reader, base, readChunkSize))
+            }
+            if readCount == -1 { return .corrupt }
+            if readCount < 0 {
+                remaining = startingBudget
+                return .ioFailed
+            }
+            if readCount == 0 {
+                candidate.size = file.size
+                candidate.modified = file.modified
+                // An unterminated trailing line or active oversized line leaves the archive partially parsed
+                candidate.offset = lineBuffer.isEmpty && !candidate.droppingLine ? UInt64(file.size) : 0
+                entry = candidate
+                return .completed
+            }
+            remaining = max(0, remaining - readCount)
+            feedChunk(decodeBuffer.prefix(readCount), position: 0, trackOffsets: false,
+                      into: &candidate, buffer: &lineBuffer, isRelevant: isRelevant, consume: consume)
+        }
     }
 
     /// Reads the top-level `"type"` and nested `"payload"."type"` string values from a JSON line prefix without

@@ -34,6 +34,7 @@ test -f "$app_dir/Contents/Resources/AgentTray_AgentTrayCore.bundle/model-pricin
 test -f "$app_dir/Contents/Resources/AgentTray_AgentTray.bundle/Fonts/Inter-LICENSE.txt"
 test -f "$app_dir/Contents/Resources/AgentTray_AgentTray.bundle/Fonts/GeistMono-LICENSE.txt"
 test -f "$app_dir/Contents/Resources/Licenses/GRDB-LICENSE.txt"
+test -f "$app_dir/Contents/Resources/Licenses/Zstd-LICENSE.txt"
 test -f "$app_dir/Contents/Resources/Licenses/AgentMeter-LICENSE.txt"
 test -f "$app_dir/Contents/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
 # Release binaries must not leak local checkout paths in debug symbol tables

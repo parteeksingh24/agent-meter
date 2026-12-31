@@ -18,7 +18,7 @@ public final class ModelPricingCatalog: @unchecked Sendable {
 
     static let endpoint = URL(string: "https://models.dev/api.json")!
     static let allowedHosts: Set<String> = ["models.dev"]
-    static let maximumResponseBytes = 16 * 1_024 * 1_024
+    static let maximumResponseBytes = 32 * 1_024 * 1_024
     static let scheduledTTL: TimeInterval = 24 * 3_600
     static let unpricedCooldown: TimeInterval = 15 * 60
     static let manualCooldown: TimeInterval = 5 * 60

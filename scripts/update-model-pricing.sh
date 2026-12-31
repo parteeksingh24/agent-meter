@@ -11,7 +11,7 @@ trap 'rm -rf "$work"' EXIT
 
 curl -sSfL --max-time 60 -o "$work/api.json" https://models.dev/api.json
 # The site does not publish which commit built api.json, so record the repository head at fetch time
-commit="$(curl -sSfL --max-time 30 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/sst/models.dev/commits/dev)"
+commit="$(curl -sSfL --max-time 30 -H 'Accept: application/vnd.github.sha' https://api.github.com/repos/anomalyco/models.dev/commits/dev)"
 [[ "$commit" =~ '^[0-9a-f]{40}$' ]] || { echo "unexpected commit: $commit" >&2; exit 1; }
 
 if [[ -f "$target" ]]; then
@@ -38,7 +38,7 @@ jq --sort-keys --slurpfile existing "$work/existing.json" --arg commit "$commit"
   | ($existing[0].providers // {}) as $prior
   | {
     source: "https://models.dev/api.json",
-    repository: "https://github.com/sst/models.dev",
+    repository: "https://github.com/anomalyco/models.dev",
     commit: $commit,
     commitNote: "Head of the dev branch when fetched; the published api.json may lag it",
     fetched: $fetched,

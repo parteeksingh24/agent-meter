@@ -377,7 +377,7 @@ On October 14, 2026, Claude Code 2.1.299 was run without a terminal in an empty 
 
 ## Estimated cost
 
-Claude Code and Codex each add an "Estimated cost · This machine" series beside their local token series. Its caption reads "at API rates", and adds "92% priced" (or "<1% priced" for a positive sliver under 1%, never "0% priced") while some of the range's tokens have no price. Positive totals and day values below one cent read "<$0.01" rather than rounding to "$0.00".
+Claude Code and Codex each add an "Estimated cost · This machine" series beside their local token series. Its caption reads "at API rates", and adds "92% of tokens priced" (or "<1% of tokens priced" for a positive sliver under 1%, never "0% of tokens priced") while some of the range's tokens have no price. Positive totals and day values below one cent read "<$0.01" rather than rounding to "$0.00".
 
 It is an API-equivalent value, not your bill. A subscription, a discount, or included usage changes what you actually pay.
 

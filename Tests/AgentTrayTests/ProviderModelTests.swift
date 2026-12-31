@@ -215,8 +215,8 @@ struct DetailShapeTests {
         #expect(ActivityView.estimateKind(amount: 0, tokenAmount: 0, pricing: explicit) == .unpriced)
 
         let sliver = PricingCoverage(pricedTokens: 39, unpricedTokens: 10_000)
-        #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount) == "<1% priced")
-        #expect(ActivityView.coverageLabel(pricing: PricingCoverage(pricedTokens: 999, unpricedTokens: 1), kind: .amount) == "99% priced")
+        #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount) == "<1% of tokens priced")
+        #expect(ActivityView.coverageLabel(pricing: PricingCoverage(pricedTokens: 999, unpricedTokens: 1), kind: .amount) == "99% of tokens priced")
         #expect(ActivityView.coverageLabel(pricing: explicit, kind: .amount) == nil)
         #expect(ActivityView.coverageLabel(pricing: sliver, kind: .amount, hasUnmeasuredRecordedDays: true) == nil)
         #expect(ActivityView.coverageLabel(pricing: priced, kind: .amount) == nil)
@@ -252,23 +252,27 @@ struct DetailShapeTests {
         )
         let reader = SeriesReader(series: costSeries, now: missingDay.start)
         #expect(reader.valueLine(reader.days[0]) == "$0.29")
-        #expect(reader.detailLine(reader.days[0]) == "<1% priced")
-        #expect(reader.valueText(reader.days[0]) == "$0.29, <1% priced")
+        #expect(reader.detailLine(reader.days[0]) == "<1% of tokens priced")
+        #expect(reader.valueText(reader.days[0]) == "$0.29, <1% of tokens priced")
         #expect(reader.valueLine(reader.days[1]) == "unpriced")
         #expect(reader.detailLine(reader.days[1]) == nil)
         #expect(reader.valueText(reader.days[1]) == "unpriced")
         #expect(reader.summary.contains("1 day unpriced"))
 
-        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% priced", dayBasis: "UTC") == "This machine · 92% priced · UTC")
-        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "UTC") == "This machine · updating history… · 92% priced · UTC")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% of tokens priced", dayBasis: "UTC") == "This machine · 92% of tokens priced · UTC")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% of tokens priced", dayBasis: "UTC") == "This machine · updating history… · 92% of tokens priced · UTC")
         #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: nil, dayBasis: nil) == "This machine · updating history…")
         #expect(ActivityView.headerCaption(scope: nil, backfilling: true, coverage: nil, dayBasis: nil) == "Updating history…")
-        #expect(ActivityView.headerCaptions(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "America/Los_Angeles") == [
-            "This machine · updating history… · 92% priced · America/Los_Angeles",
-            "This machine · updating history… · 92% priced",
+        let longCaptions = ActivityView.headerCaptions(scope: "This machine", backfilling: true, coverage: "92% of tokens priced", dayBasis: "America/Los_Angeles")
+        #expect(longCaptions == [
+            "This machine · updating history… · 92% of tokens priced · America/Los_Angeles",
+            "This machine · updating history… · 92% of tokens priced",
             "This machine · updating history…",
             "Updating history…",
         ])
+        #expect(ActivityView.headerHelp(captions: ["This machine · 92% of tokens priced"], hasCoverage: true) == "This machine · 92% of tokens priced. Cost counts only tokens with a listed API rate.")
+        #expect(ActivityView.headerHelp(captions: ["This machine"], hasCoverage: false) == nil)
+        #expect(ActivityView.headerHelp(captions: ["This machine · UTC", "This machine"], hasCoverage: false) == "This machine · UTC")
         let utcSeries = series(.grok, .estimatedCost(currency: "USD"), scope: machine, dataset: "grok.local.completed-turns")
         if TimeZone.current.secondsFromGMT() != 0 {
             #expect(utcSeries.dayBasis == "UTC")
@@ -277,6 +281,8 @@ struct DetailShapeTests {
                                                                   loaded: true, amount: Decimal(string: "3363.15")!, pricing: priced, tokenAmount: 100)
         #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true) == "$3,363.15 at API rates, updating history")
         #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: false) == "$3,363.15 at API rates")
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: false, coverage: "92% of tokens priced") == "$3,363.15 at API rates, 92% of tokens priced")
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true, coverage: "92% of tokens priced") == "$3,363.15 at API rates, updating history, 92% of tokens priced")
 
         let omitted = ActivityView.estimateEvidence(days: [
             UsageDay(period: missingDay, value: .missing, pricing: nil),
@@ -293,7 +299,7 @@ struct DetailShapeTests {
         #expect(partial.text == "$0.00")
         #expect(partial.caption == "at API rates")
         #expect(partial.hidden == false)
-        #expect(ActivityView.coverageLabel(pricing: mixed, kind: .amount) == "71% priced")
+        #expect(ActivityView.coverageLabel(pricing: mixed, kind: .amount) == "71% of tokens priced")
 
         let legacy = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
                                                        loaded: true, amount: 0, pricing: nil, tokenAmount: 12)

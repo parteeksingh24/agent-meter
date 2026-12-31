@@ -289,10 +289,20 @@ struct ActivityView: View {
         headerCaptions(scope: scope, backfilling: backfilling, coverage: coverage, dayBasis: dayBasis).first ?? ""
     }
 
-    /// VoiceOver text for the range readout, appending "updating history" while a cold backfill is still running
-    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool) -> String {
+    /// Hover help for the chart header: explains partial pricing whenever shown, and preserves full text when shortened
+    static func headerHelp(captions: [String], hasCoverage: Bool) -> String? {
+        guard let full = captions.first else { return nil }
+        if hasCoverage {
+            return "\(full). Cost counts only tokens with a listed API rate."
+        }
+        return captions.count > 1 ? full : nil
+    }
+
+    /// VoiceOver text for the range readout, appending active backfill status and partial pricing coverage
+    static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool, coverage: String? = nil) -> String {
         let base = presentation.caption.isEmpty ? presentation.text : "\(presentation.text) \(presentation.caption)"
-        return backfilling ? "\(base), updating history" : base
+        let extras = [backfilling ? "updating history" : nil, coverage].compactMap { $0 }
+        return extras.isEmpty ? base : ([base] + extras).joined(separator: ", ")
     }
 
     /// The range total, with the range Select beside it. A miss keeps the line's height.
@@ -300,9 +310,16 @@ struct ActivityView: View {
     private func readout(_ descriptor: SeriesDescriptor) -> some View {
         let series = shown(descriptor)
         let evidence = series.map { Self.estimateEvidence(days: $0.days) }
+        let tokenTotal = tokenAmount(matching: descriptor)
         let presentation = Self.readoutPresentation(metric: descriptor.key.metric, rateBasis: descriptor.rateBasis,
                                                      loaded: series != nil, amount: evidence?.amount, pricing: evidence?.pricing,
-                                                     tokenAmount: tokenAmount(matching: descriptor))
+                                                     tokenAmount: tokenTotal)
+        let coverage: String? = {
+            guard case .estimatedCost = descriptor.key.metric, let evidence else { return nil }
+            let kind = Self.estimateKind(amount: evidence.amount, tokenAmount: tokenTotal, pricing: evidence.pricing)
+            return Self.coverageLabel(pricing: evidence.pricing, kind: kind,
+                                      hasUnmeasuredRecordedDays: evidence.hasUnmeasuredRecordedDays)
+        }()
         let backfilling = store.isBackfilling(descriptor)
         return HStack(alignment: .bottom) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -320,7 +337,7 @@ struct ActivityView: View {
             }
             .opacity(presentation.hidden ? 0 : 1)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling)))
+            .accessibilityLabel(Text(Self.readoutAccessibilityText(presentation: presentation, backfilling: backfilling, coverage: coverage)))
             .accessibilityHidden(presentation.hidden)
             Spacer(minLength: Theme.Spacing.s)
             SelectField(
@@ -347,27 +364,32 @@ struct ActivityView: View {
                 SectionTitle(title: heading.title, captions: captions)
             } else if unitSeries.count > 1 {
                 let sharedScope = Set(unitSeries.map(\.scopeLabel)).count == 1
+                let coverage = coverageNote(descriptor)
+                let captions = Self.headerCaptions(scope: sharedScope ? descriptor.scopeLabel : nil,
+                                                   backfilling: backfilling,
+                                                   coverage: coverage,
+                                                   dayBasis: descriptor.dayBasis)
                 SelectField(
                     selection: Binding(get: { descriptor.key }, set: { selectedSeries = $0 }),
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption(Self.headerCaptions(scope: sharedScope ? descriptor.scopeLabel : nil,
-                                            backfilling: backfilling,
-                                            coverage: coverageNote(descriptor),
-                                            dayBasis: descriptor.dayBasis))
+                caption(captions, help: Self.headerHelp(captions: captions, hasCoverage: coverage != nil))
             } else {
+                let coverage = coverageNote(descriptor)
+                let captions = Self.headerCaptions(scope: descriptor.scopeLabel,
+                                                   backfilling: backfilling,
+                                                   coverage: coverage,
+                                                   dayBasis: descriptor.dayBasis)
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             captions: Self.headerCaptions(scope: descriptor.scopeLabel,
-                                                           backfilling: backfilling,
-                                                           coverage: coverageNote(descriptor),
-                                                           dayBasis: descriptor.dayBasis))
+                             captions: captions,
+                             help: Self.headerHelp(captions: captions, hasCoverage: coverage != nil))
             }
             Spacer(minLength: 0)
         }
     }
 
-    /// "92% priced" when the shown estimate is a number and some known tokens had no listed price
+    /// "92% of tokens priced" when the shown estimate is a number and some known tokens had no listed price
     private func coverageNote(_ descriptor: SeriesDescriptor) -> String? {
         guard case .estimatedCost = descriptor.key.metric, let series = shown(descriptor) else { return nil }
         let evidence = Self.estimateEvidence(days: series.days)
@@ -377,29 +399,35 @@ struct ActivityView: View {
     }
 
     @ViewBuilder
-    private func caption(_ options: [String]) -> some View {
+    private func caption(_ options: [String], help: String?) -> some View {
         if let full = options.first {
-            if options.count > 1 {
-                ViewThatFits(in: .horizontal) {
-                    ForEach(options, id: \.self) { text in
-                        Text(text)
+            let view = Group {
+                if options.count > 1 {
+                    ViewThatFits(in: .horizontal) {
+                        ForEach(options, id: \.self) { text in
+                            Text(text)
+                                .themeText(.caption)
+                                .foregroundStyle(Theme.Colors.neutral7)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                        Text(options.last ?? full)
                             .themeText(.caption)
                             .foregroundStyle(Theme.Colors.neutral7)
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
                     }
-                    Text(options.last ?? full)
+                    .accessibilityLabel(Text(full))
+                } else {
+                    Text(full)
                         .themeText(.caption)
                         .foregroundStyle(Theme.Colors.neutral7)
                         .lineLimit(1)
                 }
-                .help(full)
-                .accessibilityLabel(Text(full))
+            }
+            if let help {
+                view.help(help)
             } else {
-                Text(full)
-                    .themeText(.caption)
-                    .foregroundStyle(Theme.Colors.neutral7)
-                    .lineLimit(1)
+                view
             }
         }
     }

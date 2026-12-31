@@ -518,18 +518,31 @@ struct FactTiles: View {
 struct SectionTitle: View {
     let title: String
     let captions: [String]
+    let help: String?
 
-    init(title: String, caption: String? = nil) {
+    init(title: String, caption: String? = nil, help: String? = nil) {
         self.title = title
         captions = caption.flatMap { $0.isEmpty ? nil : [$0] } ?? []
+        self.help = help
     }
 
-    init(title: String, captions: [String]) {
+    init(title: String, captions: [String], help: String? = nil) {
         self.title = title
         self.captions = captions.filter { !$0.isEmpty }
+        self.help = help
     }
 
     var body: some View {
+        let tooltip = help ?? (captions.count > 1 ? captions.first : nil)
+        if let tooltip {
+            content.help(tooltip)
+        } else {
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
         if captions.count > 1, let full = captions.first {
             ViewThatFits(in: .horizontal) {
                 ForEach(captions, id: \.self) { caption in
@@ -537,7 +550,6 @@ struct SectionTitle: View {
                 }
                 row(caption: captions.last, fixed: false)
             }
-            .help(full)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text("\(title), \(full)"))
             .accessibilityAddTraits(.isHeader)

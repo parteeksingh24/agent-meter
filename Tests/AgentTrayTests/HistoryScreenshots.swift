@@ -136,20 +136,20 @@ struct HistoryScreenshots {
             }
         }
 
-        // 1. Claude Code backfilling ("This machine · updating history…") + 92% priced + long non-local timezone fallback
+        // 1. Claude Code backfilling ("This machine · updating history…") + partial pricing ("92% of tokens priced") + overflow fallback
         let claudeBackfill = CustomCostSource(
             connection: ProviderConnection(id: "claude-local", provider: .claude, title: "Claude Code", subtitle: "This machine"),
             sourceID: "claude.local-transcripts.v1", timeZoneID: localZone, unpricedOnly: false, partialCoverage: false, hasMoreBackfill: true
         )
-        let codexOverflow = CustomCostSource(
+        let codexPartial = CustomCostSource(
             connection: ProviderConnection(id: "codex-local", provider: .codex, title: "Codex", subtitle: "This machine"),
-            sourceID: "codex.local-transcripts.v1", timeZoneID: "America/Argentina/Buenos_Aires", unpricedOnly: false, partialCoverage: true, hasMoreBackfill: true
+            sourceID: "codex.local-transcripts.v1", timeZoneID: localZone, unpricedOnly: false, partialCoverage: true, hasMoreBackfill: false
         )
         let grokLocal = CustomCostSource(
             connection: ProviderConnection(id: "grok-local", provider: .grok, title: "Grok", subtitle: "This machine"),
             sourceID: "grok.local.v1", timeZoneID: localZone, unpricedOnly: false, partialCoverage: false, hasMoreBackfill: false
         )
-        let store = UsageStore(database: try UsageDatabase(), sources: [claudeBackfill, codexOverflow, grokLocal], openURL: { _ in })
+        let store = UsageStore(database: try UsageDatabase(), sources: [claudeBackfill, codexPartial, grokLocal], openURL: { _ in })
         store.showServiceStatus(false)
         store.start()
         for _ in 0..<300 where store.snapshots.count < 3 || store.refreshing { try await Task.sleep(for: .milliseconds(20)) }
@@ -160,11 +160,23 @@ struct HistoryScreenshots {
         let darkBackfill = host(store, cache, route: .detail(.provider(.claude), tab: .cost))
         darkBackfill.appearance = NSAppearance(named: .darkAqua)
         try await capture(darkBackfill, "header-backfill-dark")
-        try await capture(host(store, cache, route: .detail(.provider(.codex), tab: .cost)), "header-overflow-fallback")
+        try await capture(host(store, cache, route: .detail(.provider(.codex), tab: .cost)), "header-partial-pricing")
         try await capture(host(store, cache, route: .detail(.provider(.grok), tab: .cost)), "header-grok-local")
         await store.sampler.stop()
 
-        // 2. Standalone "Unpriced" headline + non-local "UTC" (not "UTC days")
+        // 2. Overflow fallback (backfill + partial pricing + long non-local timezone shortens cleanly)
+        let overflowSource = CustomCostSource(
+            connection: ProviderConnection(id: "codex-overflow", provider: .codex, title: "Codex", subtitle: "This machine"),
+            sourceID: "codex.local-transcripts.v1", timeZoneID: "America/Argentina/Buenos_Aires", unpricedOnly: false, partialCoverage: true, hasMoreBackfill: true
+        )
+        let overflowStore = UsageStore(database: try UsageDatabase(), sources: [overflowSource], openURL: { _ in })
+        overflowStore.showServiceStatus(false)
+        overflowStore.start()
+        for _ in 0..<300 where overflowStore.snapshots.isEmpty || overflowStore.refreshing { try await Task.sleep(for: .milliseconds(20)) }
+        try await capture(host(overflowStore, HistoryCache(), route: .detail(.provider(.codex), tab: .cost)), "header-overflow-fallback")
+        await overflowStore.sampler.stop()
+
+        // 3. Standalone "Unpriced" headline + non-local "UTC" (not "UTC days")
         let unpricedSource = CustomCostSource(
             connection: ProviderConnection(id: "claude-unpriced", provider: .claude, title: "Claude Code", subtitle: "This machine"),
             sourceID: "claude.local-transcripts.v1", timeZoneID: distantZone, unpricedOnly: true, partialCoverage: false, hasMoreBackfill: false

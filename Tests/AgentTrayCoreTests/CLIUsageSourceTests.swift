@@ -587,6 +587,186 @@ struct CLIUsageSourceTests {
         #expect(second.records.filter { $0.value == 0 }.count == 28)
     }
 
+    @Test("Codex reads .jsonl.zst rollouts, prefers plain siblings, handles large archives, and guards corrupt frames")
+    func codexCompressedRollouts() async throws {
+        /// Builds a valid RFC 8878 single-frame Zstandard stream using uncompressed raw blocks (128 KiB window by default)
+        func encodeZstd(_ payload: Data, windowDescriptor: UInt8 = 0x38) -> Data {
+            var out = Data([0x28, 0xB5, 0x2F, 0xFD, 0x00, windowDescriptor])
+            let maxBlock = 128 * 1_024 - 1
+            if payload.isEmpty {
+                out.append(contentsOf: [0x01, 0x00, 0x00])
+                return out
+            }
+            var offset = payload.startIndex
+            while offset < payload.endIndex {
+                let end = min(offset + maxBlock, payload.endIndex)
+                let size = end - offset
+                let last: UInt32 = end == payload.endIndex ? 1 : 0
+                let header = last | (UInt32(size) << 3)
+                out.append(contentsOf: [UInt8(header & 0xFF), UInt8((header >> 8) & 0xFF), UInt8((header >> 16) & 0xFF)])
+                out.append(payload[offset..<end])
+                offset = end
+            }
+            return out
+        }
+
+        func writeZstd(_ root: URL, _ path: String, modified: String, data: Data) throws -> URL {
+            let file = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: iso(modified)], ofItemAtPath: file.path)
+            return file
+        }
+
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let sessions = home.appendingPathComponent("sessions")
+        let archived = home.appendingPathComponent("archived_sessions")
+        let now = iso("2026-10-07T20:00:00Z")
+
+        func jsonlBytes(_ lines: [[String: Any]]) throws -> Data {
+            var data = Data()
+            for object in lines {
+                data.append(try JSONSerialization.data(withJSONObject: object))
+                data.append(10)
+            }
+            return data
+        }
+
+        let sep20Payload = try jsonlBytes(codexRollout("sep20", turns: [("2026-09-20T12:00:00Z", 500, 100)], filler: 30))
+        let sep25Payload = try jsonlBytes(codexRollout("sep25", turns: [("2026-09-25T12:00:00Z", 700, 100)]))
+        let oct07Payload = codexRollout("oct07", turns: [("2026-10-07T18:00:00Z", 1_000, 200)])
+
+        // Plain sibling + compressed twin on Oct 7 must prefer the plain sibling (no double-counting)
+        try writeTranscript(sessions, "2026/10/07/rollout-oct07.jsonl", modified: "2026-10-07T19:00:00Z", lines: oct07Payload)
+        _ = try writeZstd(sessions, "2026/10/07/rollout-oct07.jsonl.zst", modified: "2026-10-07T19:00:00Z",
+                          data: encodeZstd(try jsonlBytes(codexRollout("oct07-zst-ignored", turns: [("2026-10-07T18:00:00Z", 9_999, 1)]))))
+        // Compressed archives in sessions and archived_sessions (sep20 exceeds small scanBudget once started)
+        let sep25File = try writeZstd(sessions, "2026/09/25/rollout-sep25.jsonl.zst", modified: "2026-09-25T13:00:00Z", data: encodeZstd(sep25Payload))
+        _ = try writeZstd(archived, "rollout-sep20.jsonl.zst", modified: "2026-09-20T13:00:00Z", data: encodeZstd(sep20Payload))
+
+        var source = CodexLocalUsageSource(environment: ["CODEX_HOME": home.path], timeZoneID: "UTC")
+        source.scanBudget = 16_384
+        let identity = try await source.resolveIdentity()
+
+        // Pass 1 reads Oct 7 + Sep 25, then starts and finishes Sep 20 even though Sep 20's decoded size exceeds remaining budget
+        let first = try await source.collect(identity: identity, now: now)
+        #expect(!first.hasMoreBackfill)
+        #expect(first.daily[0].scanComplete)
+        #expect(tokenDays(first.daily[0]) == [
+            iso("2026-09-20T00:00:00Z"): 600,
+            iso("2026-09-25T00:00:00Z"): 800,
+            iso("2026-10-07T00:00:00Z"): 1_200,
+        ])
+
+        // Cache hit: making the unchanged `.jsonl.zst` unreadable still serves cached events cleanly
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: sep25File.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sep25File.path) }
+        let cached = try await source.collect(identity: identity, now: now)
+        #expect(cached.daily[0].scanComplete)
+        #expect(tokenDays(cached.daily[0])[iso("2026-09-25T00:00:00Z")] == 800)
+        try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: sep25File.path)
+
+        // Corrupt, truncated, trailing-garbage, and >8 MiB window archives mark unread without 250ms backfill churn
+        let badPayloads: [(String, Data)] = [
+            ("truncated", encodeZstd(sep25Payload).dropLast(10)),
+            ("trailing", encodeZstd(sep25Payload) + Data([0xAA, 0xBB])),
+            ("oversized-window", encodeZstd(sep25Payload, windowDescriptor: 0x70)),
+        ]
+        for (name, badData) in badPayloads {
+            let badHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: badHome) }
+            let badSessions = badHome.appendingPathComponent("sessions")
+            try writeTranscript(badSessions, "2026/10/07/today.jsonl", modified: "2026-10-07T19:00:00Z", lines: oct07Payload)
+            _ = try writeZstd(badSessions, "2026/10/05/\(name).jsonl.zst", modified: "2026-10-05T12:00:00Z", data: badData)
+            let badSource = CodexLocalUsageSource(environment: ["CODEX_HOME": badHome.path], timeZoneID: "UTC")
+            let badIdentity = try await badSource.resolveIdentity()
+            let result = try await badSource.collect(identity: badIdentity, now: now)
+            #expect(!result.hasMoreBackfill, "corrupt archive \(name) must not trigger 250ms backfill retry")
+            #expect(!result.daily[0].scanComplete, "corrupt archive \(name) must mark scan incomplete")
+            // Days strictly after Oct 5 still report; Oct 5 and earlier stay withheld so stored history is never zeroed
+            let reportedStarts = result.daily[0].records.map(\.period.start)
+            #expect(reportedStarts == [iso("2026-10-06T00:00:00Z"), iso("2026-10-07T00:00:00Z")])
+            #expect(tokenDays(result.daily[0]) == [iso("2026-10-07T00:00:00Z"): 1_200])
+        }
+
+        // A large truncated archive that exhausts the pass budget caches its failure so older files finish on pass 2 with no retry loop
+        let loopHome = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: loopHome) }
+        let loopSessions = loopHome.appendingPathComponent("sessions")
+        try writeTranscript(loopSessions, "2026/10/07/today.jsonl", modified: "2026-10-07T19:00:00Z", lines: oct07Payload)
+        _ = try writeZstd(loopSessions, "2026/10/05/large-truncated.jsonl.zst", modified: "2026-10-05T12:00:00Z",
+                          data: encodeZstd(sep20Payload).dropLast(10))
+        try writeTranscript(loopSessions, "2026/10/02/older.jsonl", modified: "2026-10-02T12:00:00Z",
+                            lines: codexRollout("oct02", turns: [("2026-10-02T11:00:00Z", 400, 50)]))
+        var loopSource = CodexLocalUsageSource(environment: ["CODEX_HOME": loopHome.path], timeZoneID: "UTC")
+        loopSource.scanBudget = 16_384
+        let loopIdentity = try await loopSource.resolveIdentity()
+        let pass1 = try await loopSource.collect(identity: loopIdentity, now: now)
+        #expect(pass1.hasMoreBackfill)
+        let pass2 = try await loopSource.collect(identity: loopIdentity, now: now)
+        #expect(!pass2.hasMoreBackfill)
+        #expect(!pass2.daily[0].scanComplete)
+        #expect(pass2.daily[0].records.map(\.period.start) == [iso("2026-10-06T00:00:00Z"), iso("2026-10-07T00:00:00Z")])
+    }
+
+    @Test("Fast ISO-8601 date parser matches ISO8601DateFormatter across valid and invalid inputs")
+    func fastISO8601DateParserParity() {
+        let withFrac = ISO8601DateFormatter()
+        withFrac.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let whole = ISO8601DateFormatter()
+        let fastSamples = [
+            "2026-12-30T18:15:02Z",
+            "2026-12-30T18:15:02.5Z",
+            "2026-12-30T18:15:02.123Z",
+            "2026-12-30T18:15:02.123456Z",
+            "2026-12-30T18:15:02.1239Z",
+            "2026-12-30T23:59:59.999999999Z",
+            "2026-12-30T10:00:00.0009Z",
+            "2026-12-30T10:00:01.0001Z",
+            "2026-12-30T10:15:02.250-08:00",
+            "2026-12-30T23:45:00+05:30",
+            "2024-02-29T00:00:00Z",
+            "1970-01-01T00:00:00Z",
+        ]
+        for text in fastSamples {
+            let expected = withFrac.date(from: text) ?? whole.date(from: text)
+            let fast = CLIUsageSupport.parseISO8601(text)
+            #expect(fast != nil, "fast path should parse \(text)")
+            if let expected, let fast {
+                #expect(abs(fast.timeIntervalSince1970 - expected.timeIntervalSince1970) < 0.000_001, "fast mismatch for \(text)")
+            }
+        }
+        // Millisecond truncation keeps 23:59:59.999999999Z on Dec 30 and preserves exact 1.0s differences
+        let endOfDay = CLIUsageSupport.parseISO8601("2026-12-30T23:59:59.999999999Z")!
+        #expect(endOfDay < iso("2026-12-31T00:00:00Z"))
+        let t0 = CLIUsageSupport.parseISO8601("2026-12-30T10:00:00.0009Z")!
+        let t1 = CLIUsageSupport.parseISO8601("2026-12-30T10:00:01.0001Z")!
+        #expect(t1.timeIntervalSince(t0) == 1.0)
+
+        let fallbackSamples = [
+            "1582-10-05T00:00:00Z",
+            "0001-01-01T00:00:00Z",
+            "2026-12-30t10:15:02.250-08:00",
+            "2026-02-29T00:00:00Z",
+            "2026-13-01T00:00:00Z",
+            "2026-10-32T00:00:00Z",
+            "2026-10-07T25:00:00Z",
+            "not-a-date",
+            "",
+        ]
+        for text in fallbackSamples {
+            #expect(CLIUsageSupport.parseISO8601(text) == nil, "fast path should reject \(text)")
+            let expected = withFrac.date(from: text) ?? whole.date(from: text)
+            let actual = CLIUsageSupport.date(text)
+            if let expected, let actual {
+                #expect(abs(actual.timeIntervalSince1970 - expected.timeIntervalSince1970) < 0.000_001, "fallback mismatch for \(text)")
+            } else {
+                #expect(actual == expected, "nil mismatch for \(text)")
+            }
+        }
+    }
+
     @Test("Missing Codex transcript roots preserve last-good local history instead of replacing it with zero")
     func missingCodexTranscriptsPreserveHistory() async throws {
         let (home, source) = try budgetLimitedCodex()

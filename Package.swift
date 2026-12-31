@@ -17,8 +17,14 @@ let package = Package(
             resources: [.copy("Resources/Fonts")]
         ),
         .target(
+            name: "CZstd",
+            path: "Sources/CZstd",
+            exclude: ["LICENSE", "README.md", "zstddeclib.inc"],
+            publicHeadersPath: "include"
+        ),
+        .target(
             name: "AgentTrayCore",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            dependencies: ["CZstd", .product(name: "GRDB", package: "GRDB.swift")],
             resources: [.copy("Resources/model-pricing.json")]
         ),
         .testTarget(name: "AgentTrayCoreTests",

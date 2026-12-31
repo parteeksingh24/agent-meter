@@ -87,6 +87,7 @@ if [[ -z "$grdb_license" ]]; then
   exit 1
 fi
 cp "$grdb_license" "$contents_dir/Resources/Licenses/GRDB-LICENSE.txt"
+cp "$project_root/Sources/CZstd/LICENSE" "$contents_dir/Resources/Licenses/Zstd-LICENSE.txt"
 cp "$project_root/LICENSE" "$contents_dir/Resources/Licenses/AgentMeter-LICENSE.txt"
 cp "$project_root/Resources/Licenses/THIRD-PARTY-NOTICES.txt" "$contents_dir/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
 
@@ -95,6 +96,7 @@ for required in \
   "$contents_dir/Resources/AgentTray_AgentTray.bundle/Fonts/Inter-LICENSE.txt" \
   "$contents_dir/Resources/AgentTray_AgentTray.bundle/Fonts/GeistMono-LICENSE.txt" \
   "$contents_dir/Resources/Licenses/GRDB-LICENSE.txt" \
+  "$contents_dir/Resources/Licenses/Zstd-LICENSE.txt" \
   "$contents_dir/Resources/Licenses/AgentMeter-LICENSE.txt" \
   "$contents_dir/Resources/Licenses/THIRD-PARTY-NOTICES.txt"
 do

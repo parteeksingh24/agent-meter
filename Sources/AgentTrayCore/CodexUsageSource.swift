@@ -387,7 +387,8 @@ public struct CodexLocalUsageSource: UsageSource {
         let since = try LocalTranscriptReader.window(now: now, timeZoneID: timeZoneID)
         let (cache, budget) = (cache, scanBudget)
         let scan = try await CLIUsageSupport.utilityScan {
-            try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, cache: cache, initial: CodexTranscriptState(),
+            try LocalTranscriptReader.scan(roots: roots, since: since, budget: budget, supportsZstd: true,
+                                           cache: cache, initial: CodexTranscriptState(),
                                            isRelevant: Self.isRelevant) { line, state in
                 state.consume(line)
             }

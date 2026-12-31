@@ -75,6 +75,7 @@ Other Bundled Third-Party Components
 ------------------------------------
 
 - GRDB.swift (MIT License): see GRDB-LICENSE.txt in this directory.
+- Zstandard v1.6.0 decoder (BSD License): see Zstd-LICENSE.txt in this directory.
 - Inter font (SIL OFL 1.1): see Fonts/Inter-LICENSE.txt in AgentTray_AgentTray.bundle.
 - Geist Mono font (SIL OFL 1.1): see Fonts/GeistMono-LICENSE.txt in AgentTray_AgentTray.bundle.
 - Model pricing data from models.dev (MIT License): embedded in model-pricing.json in AgentTray_AgentTrayCore.bundle.

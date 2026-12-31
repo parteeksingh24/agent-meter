@@ -391,7 +391,7 @@ Uncached input, output, cache reads, and cache writes each use their own rate. A
 
 Claude reports `input_tokens`, `cache_read_input_tokens`, and `cache_creation_input_tokens` separately, and `message.model` names the model. `cache_creation_input_tokens` is the sum of `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens`.
 
-Anthropic's [prompt caching guide](https://platform.claude.com/docs/en/build-with-claude/prompt-caching), checked December 30, 2026, says "5-minute cache write tokens are 1.25 times the base input tokens price" and "1-hour cache write tokens are 2 times the base input tokens price". 5-minute writes use the snapshot's `cache_write` rate, and 1-hour writes use twice the active input rate, which models.dev does not list.
+Anthropic's [pricing table](https://platform.claude.com/docs/en/about-claude/pricing) (checked December 30, 2026) bills 5-minute cache writes at 1.25× and 1-hour cache writes at 2× the active input rate. 5-minute writes use the snapshot's `cache_write` rate, and 1-hour writes use twice the active input rate, which models.dev does not list.
 
 On the checked machine's last 30 days, 1-hour writes were 106.9M of 297.2M cache-write tokens, and pricing them as 5-minute writes undercounted the estimate by 6.7%.
 
@@ -405,7 +405,7 @@ For legacy cumulative sessions, a context-window reset (`fill_to_context_window`
 
 ### Unmodeled pricing
 
-Subscriptions, discounts, batch pricing, and fast/priority service tiers are not modeled.
+Subscriptions, discounts, batch pricing, fast/priority service tiers, regional data-residency premiums (1.1×), OpenAI 12-hour cache writes (2.5×), and Claude compaction or advisor `usage.iterations` are not modeled.
 
 ### Missing prices and revisions
 
@@ -431,7 +431,7 @@ The bundled fallback prices come from `Sources/AgentTrayCore/Resources/model-pri
 
 Its header records the source, the `dev` branch commit when fetched, the fetch date, and the MIT license. The site does not say which commit built `api.json`, so the commit is the closest record.
 
-At runtime, `ModelPricingCatalog` refreshes `https://models.dev/api.json` with an ephemeral session (no cookies, no credentials, no redirects, 16 MiB cap, 20-second timeout) using `If-None-Match` ETag validation on a 24-hour TTL, with a 15-minute cooldown when a local scan sees a previously unchecked unlisted real model (each checked model ID is skipped until the 24-hour TTL resets or rates change) and a 5-minute cooldown on manual Refresh. A remote payload is accepted only when both `anthropic` and `openai` pass plausibility validation against the bundled baseline; accepted rates merge over the active catalog so upstream removals never drop historical models, and the pruned result is cached atomically at mode `0600` in `model-pricing-cache.json` beside `usage.sqlite`. Shipping a newer bundled snapshot commit supersedes an older cache. When updated rates arrive, local transcript collectors re-price immediately from their in-memory caches. Network failures keep the last valid rates silently. Tests and offline stores use `ModelPricingCatalog.offline`.
+At runtime, `ModelPricingCatalog` refreshes `https://models.dev/api.json` with an ephemeral session (no cookies, no credentials, no redirects, 32 MiB cap, 20-second timeout) using `If-None-Match` ETag validation on a 24-hour TTL, with a 15-minute cooldown when a local scan sees a previously unchecked unlisted real model (each checked model ID is skipped until the 24-hour TTL resets or rates change) and a 5-minute cooldown on manual Refresh. A remote payload is accepted only when both `anthropic` and `openai` pass plausibility validation against the bundled baseline; accepted rates merge over the active catalog so upstream removals never drop historical models, and the pruned result is cached atomically at mode `0600` in `model-pricing-cache.json` beside `usage.sqlite`. Shipping a newer bundled snapshot commit supersedes an older cache. When updated rates arrive, local transcript collectors re-price immediately from their in-memory caches. Network failures keep the last valid rates silently. Tests and offline stores use `ModelPricingCatalog.offline`.
 
 Run `./scripts/update-model-pricing.sh` to refresh the bundled snapshot, then review the diff and run the tests. The app reads the snapshot from `AgentTray_AgentTrayCore.bundle` in its Resources.
 
@@ -635,7 +635,7 @@ The nullable `utilization` field is a percentage. Agent Meter derives both money
 
 ### Local transcript scans
 
-Local transcript scans cover the longest chart range, 30 days. For Claude Code and Codex, scans read the newest files first, cap each pass at 1 GiB of new bytes, reuse unchanged files, resume growing files where the last pass stopped, reread files rewritten in place from the start, skip oversized (>1 MiB) non-usage lines (such as base64 user blobs, `api-request-blob`, `response_item`, `compacted`, and `event_msg` `item_completed`) without marking the scan incomplete, and mark a file incomplete only when an oversized usage-capable record or unterminated trailing line occurs. A day is reported only after every file that could hold its records has been read, so a first scan shows recent days first and fills older days on later passes.
+Local transcript scans cover the longest chart range, 30 days. For Claude Code and Codex, scans read the newest files first, cap each pass at 1 GiB of new bytes (a started `.jsonl.zst` archive finishes even if its decoded size crosses the remaining pass budget), reuse unchanged files, resume growing files where the last pass stopped, reread files rewritten in place from the start, skip oversized (>1 MiB) non-usage lines (such as base64 user blobs, `api-request-blob`, `response_item`, `compacted`, and `event_msg` `item_completed`) without marking the scan incomplete, and mark a file incomplete only when an oversized usage-capable record or unterminated trailing line occurs. For Codex, scans also stream-decode compressed `.jsonl.zst` rollouts in `sessions` and `archived_sessions` via a vendored decode-only Zstandard v1.6.0 reader (8 MiB window limit), preferring a plain `.jsonl` sibling whenever both exist and marking any archive that fails to decode or cannot be opened unread so stored history stays intact. A day is reported only after every file that could hold its records has been read, so a first scan shows recent days first and fills older days on later passes.
 
 For Grok, `GrokLocalUsageSource` enumerates `updates.jsonl` files in sorted path order, caps each file at 32 MiB, caches parsed 30-day records by inode/size/modification time, rereads changed files in full, and processes trailing data. When any file read or parse fails, Grok withholds daily batch replacements so existing stored daily totals stay intact.
 

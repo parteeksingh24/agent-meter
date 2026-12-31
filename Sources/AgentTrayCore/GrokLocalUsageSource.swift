@@ -5,6 +5,7 @@ public struct GrokLocalUsageSource: UsageSource {
     public let connection: ProviderConnection
     public let sourceID: String
     private let sessionsDirectory: URL
+    private let timeZoneID: String
     private let machineID: String?
     private let cache = GrokSessionCache()
 
@@ -14,10 +15,12 @@ public struct GrokLocalUsageSource: UsageSource {
     public init(connection: ProviderConnection = defaultConnection,
                 environment: [String: String] = ProcessInfo.processInfo.environment,
                 homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+                timeZoneID: String = TimeZone.current.identifier,
                 machineID: String? = nil) {
         self.connection = connection; self.sourceID = "grok.local.v1"
         let home = environment["GROK_HOME"].flatMap { $0.isEmpty ? nil : $0 }.map { URL(fileURLWithPath: $0, isDirectory: true) } ?? homeDirectory.appendingPathComponent(".grok")
         self.sessionsDirectory = home.appendingPathComponent("sessions")
+        self.timeZoneID = timeZoneID
         self.machineID = (machineID ?? Self.systemMachineID()).map { UsageScope.identity(["grok", "machine", $0, home.standardizedFileURL.path]) }
     }
 
@@ -40,7 +43,7 @@ public struct GrokLocalUsageSource: UsageSource {
         guard FileManager.default.fileExists(atPath: sessionsDirectory.path) else {
             return SourceCollection(updates: HTTPUsageSupport.unavailable(provider: .grok, scope: scope, names: ["tokenHistory", "estimatedCostHistory"], error: SourceFailure.unavailable))
         }
-        let periods = try DailyQuery(endDay: now, range: .thirty, timeZoneID: "UTC").periods
+        let periods = try DailyQuery(endDay: now, range: .thirty, timeZoneID: timeZoneID).periods
         let activeStart = periods[0].start
         let directory = sessionsDirectory
         let cache = self.cache
@@ -122,7 +125,7 @@ public struct GrokLocalUsageSource: UsageSource {
             return (records, scanComplete)
         }
         let daily = try Self.daily(records: scanned.records, scope: scope, sourceID: sourceID,
-            start: activeStart, end: now, scanComplete: scanned.complete)
+            start: activeStart, end: now, timeZoneID: timeZoneID, scanComplete: scanned.complete)
         // Grok days are always stored as partial, so submitting an incomplete scan would overwrite prior higher totals
         guard daily.allSatisfy(\.scanComplete) else {
             return SourceCollection(updates: HTTPUsageSupport.unavailable(provider: .grok, scope: scope,
@@ -148,7 +151,10 @@ public struct GrokLocalUsageSource: UsageSource {
     }
 
     static func daily(records: [GrokCompletedRecord], scope: UsageScope, sourceID: String, start: Date, end: Date,
-                      scanComplete: Bool) throws -> [DailyBatch] {
+                      timeZoneID: String = "UTC", scanComplete: Bool) throws -> [DailyBatch] {
+        guard let zone = TimeZone(identifier: timeZoneID) else { throw UsageError.invalidPeriod }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
         var tokens: [UsagePeriod: Decimal] = [:]
         var costs: [UsagePeriod: Decimal] = [:]
         var sessionPrompts: [String: String] = [:]
@@ -163,7 +169,7 @@ public struct GrokLocalUsageSource: UsageSource {
             sessionPrompts[record.key] = record.fingerprint
             // Forks copy completed turns into another session; exact prompt/model data is the same fact
             if !copiedTurns.insert(record.forkKey).inserted { continue }
-            let day = try HTTPUsageSupport.day(record.date)
+            let day = try UsagePeriod.day(containing: record.date, in: calendar, timeZoneID: timeZoneID)
             if let count = record.tokens { tokens[day, default: 0] += Decimal(count) }
             if let ticks = record.costTicks { costs[day, default: 0] += ticks / Decimal(10_000_000_000 as Int64) }
         }
@@ -171,7 +177,7 @@ public struct GrokLocalUsageSource: UsageSource {
             (.tokens(.inputOutputIncludingCache), "Token usage", tokens), (.estimatedCost(currency: "USD"), "Estimated cost", costs)]
         return series.map { metric, title, values in
             DailyBatch(series: SeriesDescriptor(key: SeriesKey(provider: .grok, scopeID: scope.id, metric: metric,
-                dataset: "grok.local.completed-turns", timeZoneID: "UTC"), scope: scope, sourceID: sourceID, title: title),
+                dataset: "grok.local.completed-turns", timeZoneID: timeZoneID), scope: scope, sourceID: sourceID, title: title),
                 records: values.map { DailyRecord(period: $0.key, value: $0.value, coverage: .partial) }
                     .sorted { $0.period.start < $1.period.start }, scanComplete: complete)
         }

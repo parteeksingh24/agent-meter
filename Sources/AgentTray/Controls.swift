@@ -514,21 +514,50 @@ struct FactTiles: View {
     }
 }
 
-/// "Token usage  This machine": a section title with its scope caption
+/// "Token usage  This machine": a section title with its scope caption, shortened rather than truncated
 struct SectionTitle: View {
     let title: String
-    var caption: String? = nil
+    let captions: [String]
+
+    init(title: String, caption: String? = nil) {
+        self.title = title
+        captions = caption.flatMap { $0.isEmpty ? nil : [$0] } ?? []
+    }
+
+    init(title: String, captions: [String]) {
+        self.title = title
+        self.captions = captions.filter { !$0.isEmpty }
+    }
 
     var body: some View {
+        if captions.count > 1, let full = captions.first {
+            ViewThatFits(in: .horizontal) {
+                ForEach(captions, id: \.self) { caption in
+                    row(caption: caption, fixed: true)
+                }
+                row(caption: captions.last, fixed: false)
+            }
+            .help(full)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("\(title), \(full)"))
+            .accessibilityAddTraits(.isHeader)
+        } else {
+            row(caption: captions.first, fixed: false)
+        }
+    }
+
+    private func row(caption: String?, fixed: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.xs) {
             Text(title)
                 .themeText(.label)
                 .foregroundStyle(Theme.Colors.neutral10)
+                .fixedSize(horizontal: true, vertical: false)
                 .accessibilityAddTraits(.isHeader)
             if let caption {
                 Text(caption)
                     .themeText(.caption)
                     .foregroundStyle(Theme.Colors.neutral7)
+                    .fixedSize(horizontal: fixed, vertical: false)
             }
         }
         .lineLimit(1)

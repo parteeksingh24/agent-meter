@@ -611,7 +611,9 @@ private struct FeaturedHistory: View {
     var body: some View {
         if let series = cache.daily(descriptor, range: .seven, now: now), series.recordedTotal != nil {
             VStack(alignment: .leading, spacing: 6) {
-                SectionTitle(title: descriptor.metricTitle, caption: [descriptor.scopeLabel, descriptor.dayBasis].compactMap { $0 }.joined(separator: " · "))
+                SectionTitle(title: descriptor.metricTitle,
+                             captions: ActivityView.headerCaptions(scope: descriptor.scopeLabel, backfilling: false,
+                                                                   coverage: nil, dayBasis: descriptor.dayBasis))
                 DailyUsageChart(reader: SeriesReader(series: series, now: now), height: 106)
             }
         }

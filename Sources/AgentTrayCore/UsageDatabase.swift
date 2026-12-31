@@ -431,6 +431,22 @@ public actor UsageDatabase {
                         WHERE excluded.revision > daily.revision AND (excluded.complete = 1 OR daily.complete = 0)
                         """, arguments: [seriesKey, record.period.start.timeIntervalSince1970, attempt.order, complete, try Self.encode(stored)])
                 }
+                if batch.scanComplete {
+                    // When a source switches timezone (e.g. Grok moving to local days or the Mac changing timezone),
+                    // replace the superseded timezone sibling only once a complete scan lands so last-good history survives failed reads
+                    for row in try Row.fetchAll(db, sql: """
+                        SELECT key, payload FROM series
+                        WHERE provider = ? AND scope = ? AND source = ? AND key != ?
+                        """, arguments: [descriptor.key.provider.rawValue, descriptor.key.scopeID, descriptor.sourceID, seriesKey]) {
+                        let old: SeriesDescriptor = try Self.decode(row["payload"])
+                        guard old.key.metric == descriptor.key.metric,
+                              old.key.dataset == descriptor.key.dataset,
+                              old.key.timeZoneID != descriptor.key.timeZoneID else { continue }
+                        let oldKey: String = row["key"]
+                        try db.execute(sql: "DELETE FROM daily WHERE series = ?", arguments: [oldKey])
+                        try db.execute(sql: "DELETE FROM series WHERE key = ?", arguments: [oldKey])
+                    }
+                }
             }
             let previous: SourceStatus? = try oldSource.map { try Self.decode($0["payload"]) }
             let status = SourceStatus(sourceID: attempt.sourceID, attemptedAt: attempt.startedAt,

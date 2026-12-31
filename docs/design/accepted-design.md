@@ -222,7 +222,7 @@ Open at login registers the app as a login item through `SMAppService.mainApp`. 
 
 ### Refresh
 
-The footer's refresh glyph spins while a refresh is running; Reduce Motion shows only the disabled state. Background multi-GB local transcript backfill stays out of the footer refresh state (keeping `⌘R` responsive) and instead appends "reading older days" to the affected Tokens or Cost header caption (and VoiceOver range readout) until the scan catches up.
+The footer's refresh glyph spins while a refresh is running; Reduce Motion shows only the disabled state. Background multi-GB local transcript backfill stays out of the footer refresh state (keeping `⌘R` responsive) and instead appends "updating history…" to the affected Tokens or Cost header caption (and ", updating history" to the VoiceOver range readout) until the scan catches up. Long header captions shorten by dropping lower-priority qualifiers before truncating, keeping the full caption in a tooltip and VoiceOver label.
 
 Opening the panel re-reads every limit last read two minutes or more ago, so a reset redeemed or credits bought on the provider's page show without waiting for the next poll. The panel shows the cached readings meanwhile, and the footer keeps the last read's age, "Updated 3 min ago", while the glyph spins. "Updating…" stands in only before a first read. A source that is failing keeps its retry schedule.
 

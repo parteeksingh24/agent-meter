@@ -259,12 +259,23 @@ struct DetailShapeTests {
         #expect(reader.valueText(reader.days[1]) == "unpriced")
         #expect(reader.summary.contains("1 day unpriced"))
 
-        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% priced", dayBasis: "UTC days") == "This machine · 92% priced · UTC days")
-        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "UTC days") == "This machine · reading older days · 92% priced · UTC days")
-        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: nil, dayBasis: nil) == "This machine · reading older days")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: false, coverage: "92% priced", dayBasis: "UTC") == "This machine · 92% priced · UTC")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "UTC") == "This machine · updating history… · 92% priced · UTC")
+        #expect(ActivityView.headerCaption(scope: "This machine", backfilling: true, coverage: nil, dayBasis: nil) == "This machine · updating history…")
+        #expect(ActivityView.headerCaption(scope: nil, backfilling: true, coverage: nil, dayBasis: nil) == "Updating history…")
+        #expect(ActivityView.headerCaptions(scope: "This machine", backfilling: true, coverage: "92% priced", dayBasis: "America/Los_Angeles") == [
+            "This machine · updating history… · 92% priced · America/Los_Angeles",
+            "This machine · updating history… · 92% priced",
+            "This machine · updating history…",
+            "Updating history…",
+        ])
+        let utcSeries = series(.grok, .estimatedCost(currency: "USD"), scope: machine, dataset: "grok.local.completed-turns")
+        if TimeZone.current.secondsFromGMT() != 0 {
+            #expect(utcSeries.dayBasis == "UTC")
+        }
         let backfillingReadout = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
                                                                   loaded: true, amount: Decimal(string: "3363.15")!, pricing: priced, tokenAmount: 100)
-        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true) == "$3,363.15 at API rates, reading older days")
+        #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: true) == "$3,363.15 at API rates, updating history")
         #expect(ActivityView.readoutAccessibilityText(presentation: backfillingReadout, backfilling: false) == "$3,363.15 at API rates")
 
         let omitted = ActivityView.estimateEvidence(days: [
@@ -286,7 +297,7 @@ struct DetailShapeTests {
 
         let legacy = ActivityView.readoutPresentation(metric: .estimatedCost(currency: "USD"), rateBasis: "At API rates",
                                                        loaded: true, amount: 0, pricing: nil, tokenAmount: 12)
-        #expect(legacy.text == "unpriced")
+        #expect(legacy.text == "Unpriced")
         #expect(legacy.hidden == false)
 
         let cost = series(.grok, .estimatedCost(currency: "USD"), scope: account, dataset: "grok")

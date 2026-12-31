@@ -199,7 +199,7 @@ struct ActivityView: View {
             case .amount:
                 return ReadoutPresentation(text: Format.cost(amount ?? 0, currency: currency), caption: caption, hidden: false)
             case .unpriced:
-                return ReadoutPresentation(text: "unpriced", caption: "", hidden: false)
+                return ReadoutPresentation(text: "Unpriced", caption: "", hidden: false)
             case .missing:
                 return ReadoutPresentation(text: "0", caption: caption, hidden: true)
             }
@@ -264,18 +264,35 @@ struct ActivityView: View {
         }
     }
 
-    /// Header caption ordering: scope, active backfill status ("reading older days"), partial pricing coverage, day basis
-    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
-        [scope, backfilling ? "reading older days" : nil, coverage, dayBasis]
-            .compactMap { $0 }
-            .filter { !$0.isEmpty }
-            .joined(separator: " · ")
+    /// Header caption options, longest first, so the chart header shortens instead of truncating at the panel width.
+    /// Drops lower-priority qualifiers in order: day basis, pricing coverage, then scope (preserving active backfill status).
+    static func headerCaptions(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> [String] {
+        let status = backfilling ? "updating history…" : nil
+        let candidates: [[String?]] = [
+            [scope, status, coverage, dayBasis],
+            [scope, status, coverage],
+            [scope, status],
+            backfilling ? [status] : [],
+        ]
+        var result: [String] = []
+        for parts in candidates {
+            let filtered = parts.compactMap { $0 }.filter { !$0.isEmpty }
+            guard let first = filtered.first else { continue }
+            let joined = ([first.capitalizedFirst] + filtered.dropFirst()).joined(separator: " · ")
+            if !result.contains(joined) { result.append(joined) }
+        }
+        return result
     }
 
-    /// VoiceOver text for the range readout, appending "reading older days" while a cold backfill is still running
+    /// Full header caption text (for hover tooltips, VoiceOver, and single-string callers)
+    static func headerCaption(scope: String?, backfilling: Bool, coverage: String?, dayBasis: String?) -> String {
+        headerCaptions(scope: scope, backfilling: backfilling, coverage: coverage, dayBasis: dayBasis).first ?? ""
+    }
+
+    /// VoiceOver text for the range readout, appending "updating history" while a cold backfill is still running
     static func readoutAccessibilityText(presentation: ReadoutPresentation, backfilling: Bool) -> String {
         let base = presentation.caption.isEmpty ? presentation.text : "\(presentation.text) \(presentation.caption)"
-        return backfilling ? "\(base), reading older days" : base
+        return backfilling ? "\(base), updating history" : base
     }
 
     /// The range total, with the range Select beside it. A miss keeps the line's height.
@@ -326,8 +343,8 @@ struct ActivityView: View {
             if mode == .providers {
                 let heading = Self.historyHeading(mode: mode, descriptor: descriptor, machine: machineSeries)
                 let anyBackfilling = ([machineSeries].compactMap { $0 } + peers).contains { store.isBackfilling($0) }
-                let providersCaption = Self.headerCaption(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
-                SectionTitle(title: heading.title, caption: providersCaption)
+                let captions = Self.headerCaptions(scope: heading.caption, backfilling: anyBackfilling, coverage: nil, dayBasis: nil)
+                SectionTitle(title: heading.title, captions: captions)
             } else if unitSeries.count > 1 {
                 let sharedScope = Set(unitSeries.map(\.scopeLabel)).count == 1
                 SelectField(
@@ -335,16 +352,16 @@ struct ActivityView: View {
                     options: unitSeries.map { .init(value: $0.key, title: sharedScope ? $0.metricTitle : "\($0.metricTitle) · \($0.scopeLabel)") },
                     accessibilityLabel: Text("History")
                 )
-                caption(Self.headerCaption(scope: sharedScope ? descriptor.scopeLabel : nil,
-                                           backfilling: backfilling,
-                                           coverage: coverageNote(descriptor),
-                                           dayBasis: descriptor.dayBasis))
+                caption(Self.headerCaptions(scope: sharedScope ? descriptor.scopeLabel : nil,
+                                            backfilling: backfilling,
+                                            coverage: coverageNote(descriptor),
+                                            dayBasis: descriptor.dayBasis))
             } else {
                 SectionTitle(title: "\(descriptor.unitTitle) per day",
-                             caption: Self.headerCaption(scope: descriptor.scopeLabel,
-                                                         backfilling: backfilling,
-                                                         coverage: coverageNote(descriptor),
-                                                         dayBasis: descriptor.dayBasis))
+                             captions: Self.headerCaptions(scope: descriptor.scopeLabel,
+                                                           backfilling: backfilling,
+                                                           coverage: coverageNote(descriptor),
+                                                           dayBasis: descriptor.dayBasis))
             }
             Spacer(minLength: 0)
         }
@@ -360,12 +377,30 @@ struct ActivityView: View {
     }
 
     @ViewBuilder
-    private func caption(_ text: String?) -> some View {
-        if let text, !text.isEmpty {
-            Text(text)
-                .themeText(.caption)
-                .foregroundStyle(Theme.Colors.neutral7)
-                .lineLimit(1)
+    private func caption(_ options: [String]) -> some View {
+        if let full = options.first {
+            if options.count > 1 {
+                ViewThatFits(in: .horizontal) {
+                    ForEach(options, id: \.self) { text in
+                        Text(text)
+                            .themeText(.caption)
+                            .foregroundStyle(Theme.Colors.neutral7)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(options.last ?? full)
+                        .themeText(.caption)
+                        .foregroundStyle(Theme.Colors.neutral7)
+                        .lineLimit(1)
+                }
+                .help(full)
+                .accessibilityLabel(Text(full))
+            } else {
+                Text(full)
+                    .themeText(.caption)
+                    .foregroundStyle(Theme.Colors.neutral7)
+                    .lineLimit(1)
+            }
         }
     }
 

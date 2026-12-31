@@ -300,7 +300,7 @@ struct HTTPUsageSourceTests {
         let turn2 = #"{"timestamp":1791245100,"params":{"sessionId":"s1","_meta":{"agentTimestampMs":1791245100000},"update":{"sessionUpdate":"turn_completed","prompt_id":"p2","usage":{"inputTokens":200,"outputTokens":40,"cachedReadTokens":0,"cacheCreationTokens":0,"reasoningTokens":0,"costUsdTicks":25000000000}}}}"#
         try Data((turn1 + "\n").utf8).write(to: updatesFile)
 
-        let source = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, machineID: "machine")
+        let source = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, timeZoneID: "UTC", machineID: "machine")
         let identity = try await source.resolveIdentity()
         let now = Date(timeIntervalSince1970: 1_791_250_000)
 
@@ -368,7 +368,7 @@ struct HTTPUsageSourceTests {
         try Data((turn1 + "\n").utf8).write(to: f1)
         try Data((turn2 + "\n").utf8).write(to: f2)
 
-        let source = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, machineID: "machine")
+        let source = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, timeZoneID: "UTC", machineID: "machine")
         let identity = try await source.resolveIdentity()
         let database = try UsageDatabase()
         let binding = try await database.setActiveBinding(connection: source.connection, scopes: identity.scopes)
@@ -408,6 +408,72 @@ struct HTTPUsageSourceTests {
         try await database.apply(try await database.beginAttempt(binding: binding, sourceID: source.sourceID, now: now.addingTimeInterval(180)),
                                  updates: recovered.updates, daily: recovered.daily, receivedAt: now.addingTimeInterval(180))
         #expect(try await database.dailySeries(tokenSeries, query: query).days.last?.value == .recorded(480, coverage: .partial))
+    }
+
+    @Test("Grok local history buckets into local and DST days and replaces a prior UTC series once a complete scan lands")
+    func grokLocalTimezoneAndReplacement() async throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let s1 = root.appendingPathComponent("sessions/s1")
+        try FileManager.default.createDirectory(at: s1, withIntermediateDirectories: true)
+        let f1 = s1.appendingPathComponent("updates.jsonl")
+        // 2026-10-06T03:30:00Z is 2026-10-05 20:30 PDT in America/Los_Angeles
+        let lateEvening = 1_791_257_400
+        let turn = #"{"timestamp":\#(lateEvening),"params":{"sessionId":"s1","_meta":{"agentTimestampMs":\#(lateEvening * 1000)},"update":{"sessionUpdate":"turn_completed","prompt_id":"p1","usage":{"inputTokens":100,"outputTokens":20,"cachedReadTokens":0,"cacheCreationTokens":0,"reasoningTokens":0,"costUsdTicks":12500000000}}}}"#
+        try Data((turn + "\n").utf8).write(to: f1)
+
+        let database = try UsageDatabase()
+        let utcSource = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, timeZoneID: "UTC", machineID: "machine")
+        let localSource = GrokLocalUsageSource(environment: ["GROK_HOME": root.path], homeDirectory: root, timeZoneID: "America/Los_Angeles", machineID: "machine")
+        let identity = try await localSource.resolveIdentity()
+        let binding = try await database.setActiveBinding(connection: localSource.connection, scopes: identity.scopes)
+        let now = Date(timeIntervalSince1970: Double(lateEvening + 300))
+
+        // Seed the prior UTC series
+        let utcRead = try await utcSource.collect(identity: identity, now: now)
+        try await database.apply(try await database.beginAttempt(binding: binding, sourceID: utcSource.sourceID, now: now),
+                                 updates: utcRead.updates, daily: utcRead.daily, receivedAt: now)
+        #expect(Set(try await database.snapshots().flatMap(\.series).map(\.key.timeZoneID)) == ["UTC"])
+
+        // An incomplete local scan keeps the old UTC series intact
+        let incompleteBatches = utcRead.daily.map {
+            DailyBatch(series: SeriesDescriptor(key: SeriesKey(provider: .grok, scopeID: identity.scopes[0].id, metric: $0.series.key.metric,
+                                                               dataset: $0.series.key.dataset, timeZoneID: "America/Los_Angeles"),
+                                                scope: $0.series.scope, sourceID: $0.series.sourceID, title: $0.series.title),
+                       records: [], scanComplete: false)
+        }
+        try await database.apply(try await database.beginAttempt(binding: binding, sourceID: localSource.sourceID, now: now.addingTimeInterval(60)),
+                                 updates: [], daily: incompleteBatches, receivedAt: now.addingTimeInterval(60))
+        #expect(Set(try await database.snapshots().flatMap(\.series).map(\.key.timeZoneID)) == ["UTC", "America/Los_Angeles"])
+
+        // A complete local scan replaces the superseded UTC sibling and buckets into Oct 5 PDT (not Oct 6 UTC)
+        let localRead = try await localSource.collect(identity: identity, now: now.addingTimeInterval(120))
+        try await database.apply(try await database.beginAttempt(binding: binding, sourceID: localSource.sourceID, now: now.addingTimeInterval(120)),
+                                 updates: localRead.updates, daily: localRead.daily, receivedAt: now.addingTimeInterval(120))
+        let storedSeries = try await database.snapshots().flatMap(\.series)
+        #expect(Set(storedSeries.map(\.key.timeZoneID)) == ["America/Los_Angeles"])
+        let localTokenSeries = try #require(storedSeries.first { $0.key.metric == .tokens(.inputOutputIncludingCache) })
+        let localDays = try await database.dailySeries(localTokenSeries, query: DailyQuery(endDay: now, range: .seven, timeZoneID: "America/Los_Angeles")).days
+        let recorded = try #require(localDays.first { if case .recorded(120, _) = $0.value { true } else { false } })
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = try #require(TimeZone(identifier: "America/Los_Angeles"))
+        #expect(pacific.component(.day, from: recorded.period.start) == 5)
+
+        // A DST spring-forward day in America/Santiago (2026-09-06, 23h long) buckets and validates cleanly
+        let santiago = try #require(TimeZone(identifier: "America/Santiago"))
+        var chileCal = Calendar(identifier: .gregorian)
+        chileCal.timeZone = santiago
+        let dstNoon = try #require(chileCal.date(from: DateComponents(year: 2026, month: 9, day: 6, hour: 12)))
+        let dstEpoch = Int(dstNoon.timeIntervalSince1970)
+        let dstDTO = try decode(GrokRecordDTO.self, #"{"timestamp":\#(dstEpoch),"params":{"sessionId":"s-dst","_meta":{"agentTimestampMs":\#(dstEpoch * 1000)},"update":{"sessionUpdate":"turn_completed","prompt_id":"p-dst","usage":{"inputTokens":50,"outputTokens":10,"costUsdTicks":5000000000}}}}"#)
+        let dstRow = try #require(try dstDTO.completed(fallbackSession: "s-dst", occurrence: 0))
+        let dstBatches = try GrokLocalUsageSource.daily(records: [dstRow], scope: identity.scopes[0], sourceID: localSource.sourceID,
+                                                        start: dstNoon.addingTimeInterval(-86_400), end: dstNoon.addingTimeInterval(3_600),
+                                                        timeZoneID: "America/Santiago", scanComplete: true)
+        let dstDay = try #require(dstBatches[0].records.first?.period)
+        #expect(dstDay.end.timeIntervalSince(dstDay.start) == 23 * 3_600)
+        try await database.apply(try await database.beginAttempt(binding: binding, sourceID: localSource.sourceID, now: dstNoon.addingTimeInterval(3_600)),
+                                 updates: [], daily: dstBatches, receivedAt: dstNoon.addingTimeInterval(3_600))
     }
 
     private func decode<T: Decodable>(_ type: T.Type, _ json: String) throws -> T { try HTTPUsageSupport.decode(type, from: Data(json.utf8)) }

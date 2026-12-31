@@ -217,7 +217,7 @@ A read names a login only when billing answered with limits in the same run, bec
 
 Signed out, Grok's detail runs the browser sign-in. See [Sign-in](#sign-in).
 
-`GrokLocalUsageSource` (`grok.local.v1`) reads completed turns in `~/.grok/sessions` every five minutes. It provides this machine's token history and estimated USD cost, converted from 10 billion ticks per dollar.
+`GrokLocalUsageSource` (`grok.local.v1`) reads completed turns in `~/.grok/sessions` every five minutes and groups them into local calendar days in the Mac's timezone (matching Claude Code and Codex). It provides this machine's token history and estimated USD cost, converted from 10 billion ticks per dollar. When a local source switches timezone, a complete scan replaces the superseded timezone series in SQLite while keeping the previous series intact if a read fails.
 
 The overview row shows the weekly meter, titled "Weekly limit" as every provider's is. On unified billing the detail names the pool once, "X Subscription", over the line "Shared with the Grok apps, Grok on X, and Grok Build". The detail has Limits, Tokens, and Cost. Without a weekly window, such as when the CLI is missing or signed out with no last reading, Grok shows this Mac's token history. It never shows an empty or 0% bar.
 
